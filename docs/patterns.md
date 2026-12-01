@@ -225,3 +225,6 @@ When summarising project status for the user after a gap, define every item in o
 **Context**: I set up mutmut and proposed a full kill matrix (1-2 hours of runs). The user asked why it should take that long and dropped it: cover the current code with sensible scenarios, not every mutant. I then misread their "lets not boil the ocean" as "leave untested code alone"; they meant the opposite.
 **Rule**: Before any long run or broad setup, state in one line how long it takes and what it buys, and ask. When the user narrows scope, restate the new scope in one plain sentence and get a yes before acting on it.
 
+## Check the Process List Before Diagnosing an "Exit" (2026-12-01)
+**Context**: The user started the harness in the background and saw `[2] 2717` then `[1] Exit 2`. I spent about two hours on theories and side-runs; the `[1]` line was bash reporting an earlier failed job, and job `[2]` had been running the whole time. One `ps` showed it. Meanwhile the user started a second copy.
+**Rule**: When the user reports a run "exited" or "isn't running", first run `ps -eo pid,etime,args | grep <script>` and say what it shows. With every long-running command, also give the check command ("STILL RUNNING / DONE") and where the output file will land.

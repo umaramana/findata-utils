@@ -763,6 +763,31 @@ Red flag: "I built X, here's the output" without prior alignment = low collabora
 **Fixes for next session:**
 - `/clear`; user decides on the 10 proposed additions (spec "Session 12 Nov 2026"), then write them red/green, re-run mutmut, then Step 5
 
+### Review: Harness on the Real Extraction Test Set, Setup + Troubleshooting (2026-12-01)
+**Cost: $2.64** (user-supplied from `/cost`: API 6m 2s, wall 2h 6m 56s; claude-opus-5-5 9.6k input, 31.7k output, 3.9m cache read, 148.8k cache write, 95% from cache)
+
+**Duration: 2h 7m (02:35 -> 04:42 EST)**: Claude ~6m; the rest was the user arranging files in C:\TaxTest and retrying runs that looked failed
+
+**Score: ~55%** (below the 90% target; waste ~$1.20, estimated)
+
+**Wasted:**
+- About 6 turns diagnosing "Exit 2" by theory and by re-running the command on my side; the `[1] Exit 2` line was bash reporting an OLD job, the new job `[2]` was running all along. One `ps` showed it (~35%)
+- The user started a second copy of the same run (now two runs share one model, each slower) because I never told them how to tell it was running (~5%)
+- One cache miss after a 47-minute idle re-cached 54.8k tokens (~5%)
+
+**Biggest time sink:** two hours of the user believing the harness had failed. A `ps -eo pid,etime,args | grep harness` at the first "Exit" report would have ended it in one turn.
+
+**What worked well:**
+- Truth-file decision made fast and recorded (none; Drake return is the reference)
+- Folder layout and naming rules (`sNN_<formtype>.pdf`, docs outside the repo) settled in a few turns; client docs never read
+
+**Speed tips (learning):**
+- With any long background run, give the user the "is it running / is it done" check command in the SAME message as the run command
+- When the user says "it exited", check the process list before any theory
+
+**Fixes for next session:**
+- `/clear`; check `ps -p 2717` (and that 2933 was killed); when DONE the user pastes the masked harness report and we triage by scenario; then draft the two step-7 Contracts (INCOMPLETE status, masked run.py summary)
+
 ---
 
 ## Session Startup Checklist
