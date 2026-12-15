@@ -7,7 +7,8 @@ Rows used: money out only, Zelle lines and check rows whose payee came from the 
 (status 'payee filled'). Everything else (card, transfer, ACH...) is left out.
 """
 import re
-from difflib import SequenceMatcher
+
+from name_match import SIMILAR_CUTOFF, similar_score
 
 TAG = 'Independent Contractor'
 SOURCE = 'contractor_extract'
@@ -18,10 +19,6 @@ DUP_COL = 'Possible duplicate of'
 _RAIL_WORDS = {'ZELLE', 'PAYMENT', 'TO', 'FROM', 'REF', 'CONF', 'CONFIRMATION', 'ID', 'SENT'}
 _ZELLE = re.compile(r'\bzelle\b', re.I)
 _TO = re.compile(r'\bto\b', re.I)
-
-# same near-name check as tagger_page._similar_history
-_SIMILAR_CUTOFF = 0.8
-_MIN_SIMILAR_NAME = 5
 
 
 def zelle_name(description):
@@ -50,15 +47,8 @@ def _payee(t):
 
 
 def _similar(a, b):
-    """Best SequenceMatcher ratio of the shorter name against same-length word runs of the longer."""
-    aw, bw = name_key(a).lower().split(), name_key(b).lower().split()
-    if len(aw) > len(bw):
-        aw, bw = bw, aw
-    if not aw or len(''.join(aw)) < _MIN_SIMILAR_NAME:
-        return 0.0
-    name, k = ' '.join(aw), len(aw)
-    return max(SequenceMatcher(None, name, ' '.join(bw[i:i + k])).ratio()
-               for i in range(max(1, len(bw) - k + 1)))
+    """The tagger's near-name score (name_match), tried both ways round so the flag is symmetric."""
+    return max(similar_score(a, b), similar_score(b, a))
 
 
 def build_contractor_table(txns):
@@ -79,7 +69,7 @@ def build_contractor_table(txns):
         r['total'] = round(r['total'], 2)
         r['rails'] = ', '.join(x for x in ('Zelle', 'check') if x in r['rails'])
         r[DUP_COL] = ', '.join(o['vendor_name'] for o in table
-                               if o is not r and _similar(r['vendor_name'], o['vendor_name']) >= _SIMILAR_CUTOFF)
+                               if o is not r and _similar(r['vendor_name'], o['vendor_name']) >= SIMILAR_CUTOFF)
     return table
 
 

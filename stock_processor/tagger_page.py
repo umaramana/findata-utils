@@ -7,12 +7,13 @@ import io
 import json
 import os
 import re
-from difflib import SequenceMatcher
 from datetime import date, datetime
 
 import anthropic
 import pandas as pd
 import streamlit as st
+
+from name_match import SIMILAR_CUTOFF, name_words as _name_words, similar_score
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 _TAG_LIST_PATH = os.path.join(_SCRIPT_DIR, '..', 'docs', 'rasrich_tag_lists.csv')
@@ -503,10 +504,6 @@ def _compact_name(s):
     return re.sub(r'[^a-z0-9]', '', str(s).lower())
 
 
-def _name_words(s):
-    return [w for w in re.split(r'[^a-z0-9]+', str(s).lower().replace("'", '')) if w]
-
-
 def _word_joins(vendor):
     """Every run of up to _MAX_JOINED_WORDS consecutive vendor words, joined without spaces."""
     w = _name_words(vendor)
@@ -530,27 +527,19 @@ def _agreed(entries):
     return entries[0] if len(distinct) == 1 else None
 
 
-_SIMILAR_CUTOFF = 0.8
 _SIMILAR_MAX = 3
-_MIN_SIMILAR_NAME = 5     # shorter names ('IRS') look like any short word; exact matching covers them
 
 
 def _similar_history(vendor, lookup_df):
     """Up to _SIMILAR_MAX lookup entries whose name looks like the vendor — misspelled,
     abbreviated, or inside a longer bank line — for Claude to reuse if it is the same vendor.
-    Score = best SequenceMatcher ratio of the name against same-length runs of vendor words."""
+    Score = name_match.similar_score of the lookup name against the vendor."""
     if lookup_df.empty:
         return []
-    vw = _name_words(vendor)
     scored = []
     for _, r in lookup_df.iterrows():
-        nw = _name_words(r['vendor_name'])
-        if not vw or len(''.join(nw)) < _MIN_SIMILAR_NAME:
-            continue
-        name, k = ' '.join(nw), len(nw)
-        windows = {' '.join(vw[i:i + k]) for i in range(max(1, len(vw) - k + 1))}
-        score = max(SequenceMatcher(None, name, w).ratio() for w in windows)
-        if score >= _SIMILAR_CUTOFF:
+        score = similar_score(r['vendor_name'], vendor)
+        if score >= SIMILAR_CUTOFF:
             scored.append((score, {'name': str(r['vendor_name']), 'tag': r['tag'],
                                    'subcategory': '' if pd.isna(r.get('subcategory')) else r['subcategory']}))
     scored.sort(key=lambda se: -se[0])
