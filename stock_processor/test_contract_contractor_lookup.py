@@ -90,3 +90,8 @@ def _(ctx, name, shown):
     row = next(r for r in ctx['table'] if r['vendor_name'] == name)
     col, val = shown.split(': ', 1)
     assert row[col] == val
+
+
+@then(parsers.re('the names are ' + q('a') + ', ' + q('b') + ' and ' + q('c')))
+def _(ctx, a, b, c):
+    assert sorted(r['vendor_name'] for r in ctx['table']) == sorted([a, b, c]), ctx['table']

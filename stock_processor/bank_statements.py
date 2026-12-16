@@ -18,6 +18,8 @@ if _SCRIPTS not in sys.path:
 
 import extract_regions_txns as regions          # noqa: E402
 import extract_regions_cc_txns as regions_cc    # noqa: E402
+import extract_boa_txns as boa                  # noqa: E402
+import extract_wave_csv as wave_csv             # noqa: E402
 from check_register import fill_checks          # noqa: E402
 
 import bank_formats_legacy as legacy         # noqa: E402
@@ -35,6 +37,8 @@ def _regions(mod):
 FORMATS = {
     'Regions checking / savings': _regions(regions),
     'Regions credit card': _regions(regions_cc),
+    'Bank of America checking': _regions(boa),
+    'Wave transactions CSV': _regions(wave_csv),
     'Chase business checking': legacy.parse_chase_checking,
     'Chase credit card': legacy.parse_chase_cc,
     'Citi checking': legacy.parse_citi,

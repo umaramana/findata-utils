@@ -37,7 +37,8 @@ st.title("Statement Extractor")
 st.markdown("---")
 
 fmt = st.selectbox("Statement format", list(B.FORMATS))
-files = st.file_uploader("Upload statements (PDF or image)", type=["pdf", "png", "jpg", "jpeg"],
+files = st.file_uploader("Upload statements (PDF or image; CSV for a Wave export)",
+                         type=["pdf", "png", "jpg", "jpeg", "csv"],
                          accept_multiple_files=True, key="bank_stmts")
 reg_file = st.file_uploader("Check register (optional, Check Extractor Excel)", type=["xlsx"], key="bank_reg")
 
@@ -53,8 +54,11 @@ if files and st.button("Extract", type="primary"):
     for up in files:
         path = _save_temp(up)
         try:
-            with st.spinner(f"Reading {up.name}..."):
-                pages, how = file_pages(path)
+            if up.name.lower().endswith('.csv'):
+                pages, how = [up.getvalue().decode('utf-8-sig', errors='replace')], 'CSV'
+            else:
+                with st.spinner(f"Reading {up.name}..."):
+                    pages, how = file_pages(path)
             parsed = B.parse_file(fmt, pages)
             B.apply_register(parsed['transactions'], register)
             results.append({'name': up.name, 'how': how, **parsed})

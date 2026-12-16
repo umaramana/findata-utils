@@ -736,6 +736,34 @@ Red flag: "I built X, here's the output" without prior alignment = low collabora
 
 ---
 
+### Check Extractor Speed Card, BoA Parser, Wave CSV Lookup, Zelle "for" Cut (2026-12-15/16)
+**Cost: $6.38** (API 14m 48s)
+
+**Duration: 1h 55m wall (15 Dec 12:17 -> 12:57 UTC; 16 Dec 06:07 -> 07:22 UTC)**: Claude ~15m; the rest was the user waiting on a 2 h Check Extractor run, running the masked BoA dump, and reviewing three contracts (not waste)
+
+**Score: ~91%** (above the 90% target; waste ~$0.55, estimated)
+
+**Wasted:**
+- Check Extractor: asked whether the check number and amount are real PDF text, which was already known from the earlier build, and used a label ("E") without defining it (~4%)
+- Recommended the approach the code already uses (full-page OCR) without reading the current path first; the user had to say "that is what runs now and it's slow" (~4%)
+- Small detours: pytest not in the OCR venv (the command was in docs/MEMORY.md), a skip-the-next-amount bug in the BoA parser caught by its own contract (~1%)
+
+**Biggest time sink:** the three rounds on the Check Extractor design before landing on "find the PAY TO THE ORDER OF label, read only the strip to its right".
+
+**What worked well:**
+- BoA parser written without a real PDF: a masked dump script, then the parser reconciled every section of the real statement on the first run (10/10 contract)
+- Wave CSV input reuses the whole Statement Extractor path: one parser, one FORMATS entry, one uploader change (7/7)
+- The Zelle memo bug went from report to an approved contract to a fix in three short turns, with a failing scenario first (4/4)
+
+**Speed tips (learning):**
+- Before recommending an option, read what the code does today and say so in one line
+- Check docs/MEMORY.md for facts and commands (test command, what is PDF text) before asking the user
+
+**Fixes for next session:**
+- `/clear`; Check Extractor speed: get the contract (`bookkeeping/features/check_extractor_speed.feature`) approved, revised for the BoA caption "Check number: N ! Amount: $X"; the user tries BoA, Wave CSV and the "for" cut on real files
+
+---
+
 ## Session Startup Checklist
 For debugging sessions, lead with:
 1. Which file/page has the issue

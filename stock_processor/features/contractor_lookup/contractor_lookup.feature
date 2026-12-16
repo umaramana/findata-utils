@@ -23,3 +23,12 @@ Feature: Contractor lookup from bank statements
     Given Zelle payments to "J Smith" and "John Smith"
     When the contractor lookup is built
     Then there are two rows and "J Smith" shows "Possible duplicate of: John Smith"
+
+  Scenario: A Zelle memo after "for" is not part of the name
+    Given the statement rows
+      | description                                                  | amount  |
+      | Zelle payment to ACME BUILDERS for "XXXX tile"; Conf# a1b2c3 | -400.00 |
+      | Zelle payment to KLMN For Labor Conf# d4e5f6                 | -250.00 |
+      | Zelle payment to JOSE Conf# g7h8i9                           | -100.00 |
+    When the contractor lookup is built
+    Then the names are "ACME BUILDERS", "KLMN" and "JOSE"

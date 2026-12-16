@@ -19,12 +19,15 @@ DUP_COL = 'Possible duplicate of'
 _RAIL_WORDS = {'ZELLE', 'PAYMENT', 'TO', 'FROM', 'REF', 'CONF', 'CONFIRMATION', 'ID', 'SENT'}
 _ZELLE = re.compile(r'\bzelle\b', re.I)
 _TO = re.compile(r'\bto\b', re.I)
+_FOR = re.compile(r'\bfor\b', re.I)
 
 
 def zelle_name(description):
-    """The payee in a Zelle line: words after TO with no digits, rail words dropped."""
+    """The payee in a Zelle line: words after TO and before any FOR memo, with no digits,
+    rail words dropped."""
     m = _TO.search(description)
     rest = description[m.end():] if m else description
+    rest = _FOR.split(rest, 1)[0]
     words = [w for w in rest.split()
              if not re.search(r'\d', w) and re.sub(r'[^A-Za-z]', '', w).upper() not in _RAIL_WORDS]
     return ' '.join(words)

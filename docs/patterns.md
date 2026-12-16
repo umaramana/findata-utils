@@ -225,3 +225,7 @@ When summarising project status for the user after a gap, define every item in o
 **Context**: I set up mutmut and proposed a full kill matrix (1-2 hours of runs). The user asked why it should take that long and dropped it: cover the current code with sensible scenarios, not every mutant. I then misread their "lets not boil the ocean" as "leave untested code alone"; they meant the opposite.
 **Rule**: Before any long run or broad setup, state in one line how long it takes and what it buys, and ask. When the user narrows scope, restate the new scope in one plain sentence and get a yes before acting on it.
 
+## Read the Current Code Path Before Recommending (2026-12-15)
+**Context**: The Check Extractor took 2 hours for 11 files. I recommended full-page OCR with a cropped re-read, which is what it already did; the user pointed that out. I also asked whether the check number is real PDF text, which an earlier build had already established.
+
+**Rule**: Before offering options to fix slow or wrong behaviour, read the path the code takes today and state it in one line ("today it does X"). Every option must differ from that. Look for already-known facts in docs/MEMORY.md and the spec before asking the user.
