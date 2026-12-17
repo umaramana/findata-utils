@@ -71,7 +71,7 @@ because `_payee_from_amount_row` uses it to find the payee row.
   and the caption line nearest the check wins. Contract outline, 4 header styles.
 - Payees come only from lookup files uploaded on the check page ("Payee lookup", CSV/XLSX, one or
   more): the contractor lookup the Statement Extractor downloads and/or a Tagger lookup. COGS and
-  Independent Contractor rows are payees. The page never reads or writes the Tagger's lookups
+  Independent Contractor rows are payees, and so are rows with a blank tag (17 Dec); Rent etc. are not. The page never reads or writes the Tagger's lookups
   folder (data safety; the client dropdown is gone). A read that matches nobody leaves Payee
   blank, keeps the OCR text in Payee (OCR), and flags "type payee". Saving typed corrections is
   dropped for now (the correcting interface is too clunky to use). Contract

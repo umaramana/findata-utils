@@ -169,6 +169,11 @@ def is_payee_tag(tag):
     return " ".join(str(tag or "").upper().split()) in PAYEE_TAGS
 
 
+def is_upload_payee_tag(tag):
+    """Uploaded lookups: a payee tag, or a blank tag (vendor not yet tagged)."""
+    return not str(tag or "").strip() or is_payee_tag(tag)
+
+
 def _manual_vendors(path):
     """COGS vendors from every tab with a Vendor and a Category column (header = first row)."""
     if not path.exists():
@@ -176,7 +181,7 @@ def _manual_vendors(path):
     return _workbook_vendors(path)
 
 
-def _workbook_vendors(src):
+def _workbook_vendors(src, accept=None):
     """Payee vendors from a workbook path or file object (tabs with Vendor and Category columns)."""
     from openpyxl import load_workbook
     wb = load_workbook(src, read_only=True, data_only=True)
@@ -192,7 +197,7 @@ def _workbook_vendors(src):
             for r in rows:
                 v = r[vcol] if vcol < len(r) else None
                 c = r[ccol] if ccol < len(r) else None
-                if v is not None and str(v).strip() and is_payee_tag(c):
+                if v is not None and str(v).strip() and (accept or is_payee_tag)(c):
                     out.append(str(v).strip())
     finally:
         wb.close()
@@ -214,16 +219,16 @@ def load_aliases(client_id, lookups_dir=LOOKUPS_DIR):
 def load_matcher_from_uploads(files):
     """Matcher from uploaded lookup files only: [(name, bytes)], .csv (vendor_name + tag) or .xlsx.
 
-    Never reads the lookups folder. Only COGS and Independent Contractor rows become payees."""
+    Never reads the lookups folder. COGS, Independent Contractor and blank-tag rows become payees."""
     import io
     vendors = []
     for name, data in files:
         if str(name).lower().endswith(".xlsx"):
-            vendors += _workbook_vendors(io.BytesIO(data))
+            vendors += _workbook_vendors(io.BytesIO(data), is_upload_payee_tag)
         else:
             rows = csv.DictReader(io.StringIO(data.decode("utf-8-sig")))
             vendors += [r["vendor_name"].strip() for r in rows
-                        if (r.get("vendor_name") or "").strip() and is_payee_tag(r.get("tag"))]
+                        if (r.get("vendor_name") or "").strip() and is_upload_payee_tag(r.get("tag"))]
     return PayeeMatcher(list(dict.fromkeys(vendors)))
 
 

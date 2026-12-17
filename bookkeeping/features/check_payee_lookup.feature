@@ -6,6 +6,7 @@
 # Extractor downloads and a Tagger lookup (CSV or XLSX). Saving typed corrections is
 # dropped for now (17 Dec: the correcting interface is too clunky to use).
 # COGS rows and Independent Contractor rows are payees; Rent etc. are not.
+# Blank tag (17 Dec): an uploaded row with no tag is a payee too (vendor not yet tagged).
 #
 # Surname fix (17 Dec): a match counts only if the lookup name's FIRST word,
 # allowing OCR misspelling, is in the strip. A person needs the first name, not
@@ -39,6 +40,20 @@ Feature: Check payee comes from uploaded lookup files
     And the payee strip reads "KLMN Suply"
     When the check is matched against the uploaded files
     Then the Payee is "KLMN Supply"
+
+  Scenario: A vendor with a blank tag in the uploaded lookup is a payee
+    Given an uploaded lookup "untagged_lookup.csv" with
+      | vendor_name  | tag |
+      | KLMN Roofing |     |
+    And the payee strip reads "KLMN Rofing"
+    When the check is matched against the uploaded files
+    Then the Payee is "KLMN Roofing"
+
+  Scenario: A vendor tagged Rent is still not a payee
+    Given the payee strip reads "ACME Rentals"
+    When the check is matched against the uploaded files
+    Then the Payee is blank
+    And the Flag says "type payee"
 
   Scenario: A read that matches nobody is never put in the Payee column
     Given the payee strip reads "Pay ot thr ordr ofsdk 4412"
