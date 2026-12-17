@@ -764,6 +764,27 @@ Red flag: "I built X, here's the output" without prior alignment = low collabora
 
 ---
 
+### Check Extractor Paused: Handwritten Payees (2026-12-17)
+**Cost: $0.24** (API 13s)
+
+**Duration: 14m wall**: Claude under 1m; the rest was the user's own time (not waste)
+
+**Score: ~100%** (above the 90% target; no waste found)
+
+**Wasted:** none. The pause was recorded in auto-memory and docs/MEMORY.md, nothing was rebuilt.
+
+**Biggest time sink:** none; short housekeeping session.
+
+**What worked well:**
+- Recorded the user's call as a hard stop (the blocker is reading handwriting, not matching), so later sessions don't offer lookup or threshold tweaks
+
+**Speed tips (learning):** none new for a session this short.
+
+**Fixes for next session:**
+- `/clear`; Check Extractor stays paused until handwriting can be read. Open items elsewhere: the user tries BoA, Wave CSV and the Zelle "for" cut on real files
+
+---
+
 ## Session Startup Checklist
 For debugging sessions, lead with:
 1. Which file/page has the issue

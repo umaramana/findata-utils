@@ -86,6 +86,7 @@
 - **Statement pages**: OpenCV splits the checks; one full-page OCR pass; check no./date/amount come from the printed caption, and handwriting is used for the payee only
 - **Restart Streamlit** after editing `bookkeeping/` modules (they're imported via `sys.path` and not reloaded)
 - **Status (7 Oct 2026)**: Phase 2 committed (f6812f4); COGS-only vendors + manual lookup workbook committed (98bf683). Real page: 3 of 17 payees wrong (one short vendor name, misread several ways). 300 DPI + a cropped, enlarged payee re-read made payees WORSE and was rolled back. Corrections = bookkeeper edits the review table; Save payee corrections makes aliases. Next: confirm Save -> alias hit on the real page (spec PICK UP HERE)
+- **PAUSED (17 Dec 2026, user decision)**: a real-upload run went badly because OCR cannot reliably read the handwritten payee on the checks. No more work (speed card/contract `bookkeeping/features/check_extractor_speed.feature` stays unapproved) until handwriting recognition is solved; matching or lookup tweaks are not the fix. Last commit 444167b (blank-tag vendors accepted from uploaded lookups)
 - **Dummy names**: specs, docs and tests use invented vendor names, never real ones from samples
 - **Diagnostic**: `python bookkeeping/diag_checks.py <file> [--ocr]` writes a masked report to `bookkeeping/diag_output/`
 
