@@ -229,12 +229,11 @@ def test_lookup_sources():
 def test_rows():
     """No client = Phase 1 rows unchanged; with a client = Payee (OCR) column, flags, alias confidence."""
     chk = ce.CheckImage("a.pdf", 1, 1, None)
-    base = {"check_no": "101", "date": "01/02/2026", "amount": 50.0, "payee": "KLMB", "purpose": "",
-            "raw_text": "x", "printed": 3, "value_conf": 0.5, "amount_conf": 0.9}
+    base = {"check_no": "101", "amount": 50.0, "payee": "KLMB", "raw_text": "x", "value_conf": 0.5}
     fails = 0
     plain = ce.build_row(chk, dict(base))
-    fails += check(list(plain) == ["Source", "Page", "Check #", "Check No.", "Date", "Amount", "Payee",
-                                   "Purpose", "Confidence", "Flag"], f"no-client columns {list(plain)}")
+    fails += check(list(plain) == ["Source", "Page", "Check #", "Check No.", "Amount", "Payee",
+                                   "Confidence", "Flag"], f"no-client columns {list(plain)}")
     fails += check(plain["Payee"] == "KLMB" and plain["Confidence"] == "LOW", "no-client row changed")
 
     m = pm.PayeeMatcher(VENDORS, {"KLMB": "KLMN"})
@@ -252,12 +251,8 @@ def test_rows():
     f = dict(base, payee="PETTY CASH", value_conf=0.95)
     ce.apply_payee_match(f, m)
     row = ce.build_row(chk, f)
-    fails += check(row["Payee"] == "PETTY CASH" and row["Confidence"] == "HIGH" and row["Flag"],
-                   "unmatched payee keeps OCR text and is flagged")
-
-    single = dict(base, printed=0, payee="KLMB", value_conf=0.5, amount_conf=0.9)
-    ce.apply_payee_match(single, m)
-    fails += check(single["value_conf"] == 0.9, "single check: alias leaves amount conf as the limit")
+    fails += check(row["Payee"] == "" and row["Payee (OCR)"] == "PETTY CASH"
+                   and row["Flag"] == "type payee", "unmatched payee: blank Payee, OCR kept, flagged")
     return fails
 
 

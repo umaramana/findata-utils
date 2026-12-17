@@ -103,8 +103,8 @@ if results:
             disabled=['payments', 'total', 'rails', CL.DUP_COL], key="contractor_table",
             column_config={'total': st.column_config.NumberColumn(format="%.2f")})
         client_id = st.text_input("Client ID (for the file name)", key="contractor_client_id").strip()
-        lookup = pd.DataFrame(CL.lookup_rows(edited.to_dict('records'), date.today().isoformat()),
-                              columns=CL.LOOKUP_COLS)
+        lookup = CL.lookup_rows(edited.to_dict('records'), date.today().isoformat())
         st.download_button(
-            "Download lookup", data=lookup.to_csv(index=False).encode('utf-8'),
-            file_name=f"{client_id or 'client'}_lookup.csv", mime="text/csv", disabled=lookup.empty)
+            "Download lookup", data=CL.lookup_csv(lookup),
+            file_name=f"{client_id or 'client'}_lookup.csv", mime="text/csv", disabled=not lookup,
+            help="Upload this file on the Check Extractor page to match check payees.")

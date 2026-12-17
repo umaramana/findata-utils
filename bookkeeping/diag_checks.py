@@ -98,7 +98,7 @@ def main():
     path = Path(args[0].strip('"'))
     OUT_DIR.mkdir(exist_ok=True)
     out = [f"file type: {path.suffix.lower()}"]
-    for n, img in ce.load_pages(path.name, path.read_bytes()):
+    for n, img, _words in ce.load_pages(path.name, path.read_bytes()):
         out.append(f"\n===== page {n} =====")
         boxed = contour_report(img, out)
         boxed.save(OUT_DIR / f"diag_{path.stem}_p{n}_boxes.png")

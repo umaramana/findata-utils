@@ -6,10 +6,13 @@ no Claude call.
 Rows used: money out only, Zelle lines and check rows whose payee came from the register
 (status 'payee filled'). Everything else (card, transfer, ACH...) is left out.
 """
+import csv
+import os
 import re
 
 from name_match import SIMILAR_CUTOFF, similar_score
 
+LOOKUPS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lookups')
 TAG = 'Independent Contractor'
 SOURCE = 'contractor_extract'
 LOOKUP_COLS = ['vendor_name', 'tag', 'subcategory', 'source', 'date_tagged']
@@ -88,3 +91,13 @@ def lookup_rows(table_rows, today):
         out.append({'vendor_name': name, 'tag': TAG, 'subcategory': f'Contract Labor – {name}',
                     'source': SOURCE, 'date_tagged': today})
     return out
+
+
+def lookup_csv(rows):
+    """The lookup rows as CSV bytes for download (LOOKUP_COLS header). Nothing is written to disk."""
+    import io
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=LOOKUP_COLS, extrasaction='ignore', lineterminator='\n')
+    w.writeheader()
+    w.writerows(rows)
+    return buf.getvalue().encode('utf-8')

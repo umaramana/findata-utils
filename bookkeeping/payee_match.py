@@ -27,6 +27,9 @@ from pathlib import Path
 LOOKUPS_DIR = Path(__file__).resolve().parent.parent / "stock_processor" / "lookups"
 ALIAS_COLS = ["ocr_text_norm", "vendor_name", "date_saved"]
 COGS_TAGS = {"COGS", "COST OF GOODS SOLD"}
+# Who a check can be written to: COGS vendors and contractors (Statement Extractor's
+# contractor lookup writes 'Independent Contractor' rows into the same client lookup).
+PAYEE_TAGS = COGS_TAGS | {"INDEPENDENT CONTRACTOR"}
 
 # Chosen 6 Oct 2026 from 400 synthetic misreads + 48 non-vendor payees: 0 wrong vendor
 # matches, 0/48 non-vendors matched, ~10% of misreads flagged (test_payee_match.py --report)
@@ -141,12 +144,21 @@ def is_cogs(tag):
     return " ".join(str(tag or "").upper().split()) in COGS_TAGS
 
 
+def is_payee_tag(tag):
+    return " ".join(str(tag or "").upper().split()) in PAYEE_TAGS
+
+
 def _manual_vendors(path):
     """COGS vendors from every tab with a Vendor and a Category column (header = first row)."""
     if not path.exists():
         return []
+    return _workbook_vendors(path)
+
+
+def _workbook_vendors(src):
+    """Payee vendors from a workbook path or file object (tabs with Vendor and Category columns)."""
     from openpyxl import load_workbook
-    wb = load_workbook(path, read_only=True, data_only=True)
+    wb = load_workbook(src, read_only=True, data_only=True)
     out = []
     try:
         for ws in wb.worksheets:
@@ -159,7 +171,7 @@ def _manual_vendors(path):
             for r in rows:
                 v = r[vcol] if vcol < len(r) else None
                 c = r[ccol] if ccol < len(r) else None
-                if v is not None and str(v).strip() and is_cogs(c):
+                if v is not None and str(v).strip() and is_payee_tag(c):
                     out.append(str(v).strip())
     finally:
         wb.close()
@@ -167,15 +179,31 @@ def _manual_vendors(path):
 
 
 def load_vendors(client_id, lookups_dir=LOOKUPS_DIR):
-    """COGS vendor names from the tagger CSV and the manual workbook (both opened read-only)."""
+    """COGS vendor and contractor names from the client lookup CSV and the manual workbook (read-only)."""
     tagger = [r["vendor_name"] for r in _read_rows(lookup_path(client_id, lookups_dir))
-              if (r.get("vendor_name") or "").strip() and is_cogs(r.get("tag"))]
+              if (r.get("vendor_name") or "").strip() and is_payee_tag(r.get("tag"))]
     return tagger + _manual_vendors(manual_lookup_path(client_id, lookups_dir))
 
 
 def load_aliases(client_id, lookups_dir=LOOKUPS_DIR):
     return {r["ocr_text_norm"]: r["vendor_name"] for r in _read_rows(aliases_path(client_id, lookups_dir))
             if r.get("ocr_text_norm") and r.get("vendor_name")}
+
+
+def load_matcher_from_uploads(files):
+    """Matcher from uploaded lookup files only: [(name, bytes)], .csv (vendor_name + tag) or .xlsx.
+
+    Never reads the lookups folder. Only COGS and Independent Contractor rows become payees."""
+    import io
+    vendors = []
+    for name, data in files:
+        if str(name).lower().endswith(".xlsx"):
+            vendors += _workbook_vendors(io.BytesIO(data))
+        else:
+            rows = csv.DictReader(io.StringIO(data.decode("utf-8-sig")))
+            vendors += [r["vendor_name"].strip() for r in rows
+                        if (r.get("vendor_name") or "").strip() and is_payee_tag(r.get("tag"))]
+    return PayeeMatcher(list(dict.fromkeys(vendors)))
 
 
 def load_matcher(client_id, lookups_dir=LOOKUPS_DIR):

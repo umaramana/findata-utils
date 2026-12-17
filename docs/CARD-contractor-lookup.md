@@ -44,6 +44,11 @@ The on-screen table also shows payment count, total and rails (Zelle/check). The
 non-contractor (family, personal Zelle) before downloading. The total is also the 1099-NEC
 threshold check: $600 for 2025 payments, $2,000 for 2026.
 
+**17 Dec:** still a **Download lookup** button (`lookup_csv`, columns `LOOKUP_COLS`); nothing is
+written to the lookups folder (data safety). The preparer uploads the file on the Check Extractor
+page to match check payees. A short-lived "Add to client lookup" button that wrote into the Tagger
+folder was removed. Contract 5/5.
+
 ## Data safety
 Runs locally. No Claude call. Tests use invented names only.
 

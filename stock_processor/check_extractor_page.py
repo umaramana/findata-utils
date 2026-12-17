@@ -1,6 +1,7 @@
 """
-Check Extractor — OCR handwritten check images into an editable table,
-then export to Excel/CSV. 100% local (Surya OCR on CPU).
+Check Extractor — check pages from bank statement PDFs into an editable table,
+then export to Excel/CSV. 100% local: check no. and amount from the PDF text,
+Tesseract finds the payee label, Surya (CPU) reads only the payee strip.
 Core logic lives in bookkeeping/check_extractor.py.
 """
 import sys
@@ -16,7 +17,7 @@ import payee_match as pm  # noqa: E402
 SS = st.session_state
 
 
-@st.cache_resource(show_spinner="Loading OCR models (first run downloads ~1-2 GB)...")
+@st.cache_resource(show_spinner="Loading the payee reader (first run downloads ~1-2 GB)...")
 def _get_engine():
     return ce.SuryaEngine()
 
@@ -28,22 +29,24 @@ def _file_key(files):
 # ── Step 1: Upload ────────────────────────────────────────────────────────────
 
 def _render_upload():
-    st.subheader("Step 1: Upload Checks")
-    files = st.file_uploader("Check images or PDF pages", type=ce.SUPPORTED_TYPES,
-                             accept_multiple_files=True)
-    multi = st.toggle("Multiple checks per page", value=False,
-                      help="Detect and split individual checks on each page (scanned sheets).")
-    st.selectbox("Client (payee matching)", ["(none)"] + pm.list_clients(), key="ck_client",
-                 help="Match payees to this client's tagger vendors and saved check aliases. "
-                      "(none) = keep the OCR text as read.")
+    st.subheader("Step 1: Upload Check Pages")
+    files = st.file_uploader("Check pages from bank statement PDFs", type=ce.SUPPORTED_TYPES,
+                             accept_multiple_files=True,
+                             help="Pages without PDF text (scans, photos) are flagged, not read.")
+    lookups = st.file_uploader("Payee lookup (optional)", type=["csv", "xlsx"], accept_multiple_files=True,
+                               key="ck_lookups",
+                               help="The contractor lookup from the Statement Extractor and/or a Tagger lookup. "
+                                    "Only COGS and Independent Contractor rows are used as payees. "
+                                    "Nothing uploaded = payee left blank and flagged 'type payee'.")
+    SS.ck_lookup_files = [(f.name, f.getvalue()) for f in (lookups or [])]
     if not files:
-        return None, multi
+        return None
 
     if SS.get("ck_pages_key") != _file_key(files):
         pages = []
         for f in files:
             try:
-                pages += [(f.name, n, img) for n, img in ce.load_pages(f.name, f.getvalue())]
+                pages += [(f.name,) + tuple(p) for p in ce.load_pages(f.name, f.getvalue())]
             except Exception as e:
                 st.error(f"{f.name}: could not read file ({e})")
         SS.ck_pages, SS.ck_pages_key = pages, _file_key(files)
@@ -51,65 +54,57 @@ def _render_upload():
     pages = SS.ck_pages
     st.caption(f"{len(pages)} page(s) from {len(files)} file(s)")
     cols = st.columns(6)
-    for i, (name, n, img) in enumerate(pages[:24]):
+    for i, (name, n, img, _words) in enumerate(pages[:24]):
         cols[i % 6].image(img, caption=f"{name} p{n}", width='stretch')
     if len(pages) > 24:
         st.caption(f"... and {len(pages) - 24} more")
-    return pages, multi
+    return pages
 
 
-def _run_extraction(pages, multi):
+def _run_extraction(pages):
     try:
         engine = _get_engine()
     except ce.OcrEngineError as e:
         st.error(str(e))
         return
 
-    checks, extracted, raws = [], [], []
-
-    def add(chk, fields, failed):
-        checks.append(chk)
-        extracted.append((fields, failed))
-        raws.append(fields["raw_text"])
-
-    def ocr(img, where):
-        try:
-            return engine.ocr(img)
-        except Exception as e:  # one bad image shouldn't stop the batch
-            st.warning(f"{where}: OCR error ({e})")
-            return []
-
+    results, total = [], {"pages": 0, "checks": 0, "strips": 0, "seconds": 0.0}
     bar = st.progress(0.0, text="Extracting...")
-    for p, (name, n, img) in enumerate(pages, start=1):
-        boxes = ce.find_check_boxes(img) if multi else []
-        if len(boxes) >= 2:  # statement page: one OCR pass for the whole grid
-            bar.progress((p - 1) / len(pages), text=f"Page {p} of {len(pages)}: {len(boxes)} checks, reading page...")
-            lines = ocr(img, f"{name} p{n}")
-            for i, (fields, (x, y, w, h)) in enumerate(ce.extract_page(lines, boxes), start=1):
-                view = img.crop((x, y, x + w, min(y + h, img.height)))
-                add(ce.CheckImage(name, n, i, view), fields, failed=not lines)
+    for p, page in enumerate(pages, start=1):
+        name, n = page[0], page[1]
+        bar.progress((p - 1) / len(pages), text=f"Page {p} of {len(pages)}: {name} p{n}")
+        try:
+            got, summary = ce.extract_all([page], label_finder=ce.tesseract_label_finder,
+                                          reader=engine.read_strips)
+        except ce.OcrEngineError as e:
+            bar.empty()
+            st.error(str(e))
+            return
+        except Exception as e:  # one bad page shouldn't stop the batch
+            st.warning(f"{name} p{n}: extraction error ({e})")
             continue
-        crops = [img.crop((x, y, x + w, y + h)) for x, y, w, h in boxes] or [img]
-        for i, crop in enumerate(crops, start=1):
-            bar.progress((p - 1) / len(pages), text=f"Page {p} of {len(pages)}: check {i} of {len(crops)}")
-            lines = ocr(crop, f"{name} p{n} #{i}")
-            add(ce.CheckImage(name, n, i, crop), ce.extract_fields(lines, *crop.size), failed=not lines)
+        results += got
+        for k in total:
+            total[k] += summary[k]
     bar.empty()
 
-    SS.ck_checks, SS.ck_raw, SS.ck_fields = checks, raws, extracted
+    SS.ck_checks = [chk for chk, _ in results]
+    SS.ck_raw = [f["raw_text"] for _, f in results]
+    SS.ck_fields = [(f, False) for _, f in results]
+    SS.ck_summary = ce.run_summary_text(dict(total, seconds=round(total["seconds"], 1)))
     SS.ck_df_key = SS.ck_pages_key
     SS.ck_run = SS.get("ck_run", 0) + 1  # fresh editor state per extraction
     SS.ck_rows_key = None
-    st.success(f"Extracted {len(checks)} check(s).")
+    st.success(f"Extracted {len(results)} check(s).")
 
 
 def _build_rows():
-    """Rows from the stored OCR fields, matched to the picked client. Re-run on client change, no re-OCR."""
-    client = SS.get("ck_client", "(none)")
-    key = (SS.ck_run, client)
+    """Rows from the stored OCR fields, matched to the uploaded lookups. Re-run on upload change, no re-OCR."""
+    uploads = SS.get("ck_lookup_files", [])
+    key = (SS.ck_run, tuple((n, len(b)) for n, b in uploads))
     if SS.get("ck_rows_key") == key:
         return
-    matcher = None if client == "(none)" else pm.load_matcher(client)
+    matcher = pm.load_matcher_from_uploads(uploads) if uploads else None
     rows = []
     for chk, (fields, failed) in zip(SS.ck_checks, SS.ck_fields):
         fields = dict(fields)
@@ -125,24 +120,21 @@ def _build_rows():
 
 def _render_review():
     st.subheader("Step 2: Review")
+    if SS.get("ck_summary"):
+        st.caption(SS.ck_summary)
     df = SS.ck_df
     edited = st.data_editor(
         df, key=f"ck_editor_{SS.ck_editor_v}", hide_index=True, width='stretch',
         disabled=["Source", "Page", "Check #", "Payee (OCR)"],
         column_config={
             "Check No.": st.column_config.TextColumn(),
-            "Date": st.column_config.TextColumn(help="Kept as text — handwriting isn't force-parsed."),
             "Amount": st.column_config.NumberColumn(format="$%.2f"),
             "Payee": st.column_config.TextColumn(width="medium"),
             "Payee (OCR)": st.column_config.TextColumn(width="medium", help="Payee as read, before matching."),
-            "Purpose": st.column_config.TextColumn(width="medium"),
             "Confidence": st.column_config.SelectboxColumn(options=ce.CONF_LEVELS, required=True),
-            "Flag": st.column_config.CheckboxColumn(),
+            "Flag": st.column_config.TextColumn(width="medium", help="Why the row needs a look; blank = none."),
         },
     )
-
-    if "Payee (OCR)" in df.columns:
-        _render_save_corrections(df, edited)
 
     labels = [f"{i + 1}. {r['Source']} p{r['Page']} #{r['Check #']} — {r['Payee'] or '(no payee)'}"
               for i, r in edited.iterrows()]
@@ -151,20 +143,10 @@ def _render_review():
     left.image(SS.ck_checks[pick].image, width='stretch')
     with right:
         row = edited.iloc[pick]
-        st.markdown(f"**Confidence:** {row['Confidence']}  \n**Flag:** {'Yes' if row['Flag'] else 'No'}")
-        with st.expander("Raw OCR text"):
+        st.markdown(f"**Confidence:** {row['Confidence']}  \n**Flag:** {row['Flag'] or 'none'}")
+        with st.expander("Text read (printed line and payee strip)"):
             st.code(SS.ck_raw[pick] or "(no text)", language=None)
     return edited
-
-
-def _render_save_corrections(df, edited):
-    """Payees edited in the table -> the client's check aliases file (never the tagger lookup)."""
-    changed = [(o, e) for o, before, e in zip(df["Payee (OCR)"], df["Payee"], edited["Payee"])
-               if str(o).strip() and str(e).strip() and e != before]
-    if st.button(f"Save payee corrections ({len(changed)})", disabled=not changed,
-                 help="Remember these OCR readings for this client, so they match exactly next time."):
-        n = pm.save_aliases(SS.ck_client, changed)
-        st.success(f"Saved {n} payee alias(es) for {SS.ck_client}.")
 
 
 def _render_sidebar_counts(df):
@@ -174,7 +156,7 @@ def _render_sidebar_counts(df):
     c1.metric("HIGH", int(counts.get("HIGH", 0)))
     c2.metric("MED", int(counts.get("MEDIUM", 0)))
     c3.metric("LOW", int(counts.get("LOW", 0)))
-    st.sidebar.caption(f"{int(df['Flag'].sum())} flagged")
+    st.sidebar.caption(f"{int((df['Flag'].fillna('').astype(str).str.strip() != '').sum())} flagged")
 
 
 # ── Step 3: Export ────────────────────────────────────────────────────────────
@@ -192,13 +174,12 @@ def _render_export(df):
 
 st.title("Check Extractor")
 st.info("🔒 All processing runs locally. No data sent to any external service. "
-        "Saved payee corrections stay on this machine (client aliases file: OCR text and vendor only, "
-        "no check images or amounts).")
+        "Payee lookups are read from your upload only; nothing is saved.")
 st.markdown("---")
 
-pages, multi = _render_upload()
+pages = _render_upload()
 if pages and st.button("Extract All", type="primary"):
-    _run_extraction(pages, multi)
+    _run_extraction(pages)
 
 if pages and SS.get("ck_df_key") == SS.get("ck_pages_key"):
     st.markdown("---")

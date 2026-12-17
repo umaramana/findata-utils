@@ -32,3 +32,14 @@ Feature: Contractor lookup from bank statements
       | Zelle payment to JOSE Conf# g7h8i9                           | -100.00 |
     When the contractor lookup is built
     Then the names are "ACME BUILDERS", "KLMN" and "JOSE"
+
+  # ── A download, never a write (17 Dec 2026) ─────────────────────────────────
+  # Data safety: the Statement Extractor never writes to the Tagger's lookups folder.
+  # The preparer downloads {client}_lookup.csv and uploads it on the Check Extractor.
+
+  Scenario: The contractor lookup is downloaded and nothing is written to the lookups folder
+    Given Zelle payments to "ACME Tile" and "KLMN Labor"
+    When the contractor lookup is built
+    And the lookup is downloaded
+    Then the download has rows "ACME Tile" tagged "Independent Contractor" and "KLMN Labor" tagged "Independent Contractor"
+    And the lookups folder is unchanged

@@ -1,6 +1,6 @@
 Feature: Check Extractor speed (docs/CARD-check-extractor-speed.md)
   Input is always check pages taken from bank statement PDFs (1-10 checks per page, real PDF text).
-  Check no. and amount come from the PDF text under each check. Tesseract finds the printed
+  Check no. and amount come from the PDF text under (or above) each check. Tesseract finds the printed
   "PAY TO THE ORDER OF" label; Surya reads only the strip right of it, normal size, one call per page.
   No date, no memo, no single-photo path. Both OCR engines are fakes in the tests. Names are invented.
 
@@ -34,6 +34,46 @@ Feature: Check Extractor speed (docs/CARD-check-extractor-speed.md)
     When the page is extracted
     Then every check on it is LOW and flagged "no PDF text"
     And nothing is sent to recognition
+
+  # ── Above or below: the check number printed on the check decides (17 Dec) ──
+  # Some statements print the "Check number ... Amount ..." line above each check, some under it.
+  # The fake label finder also returns the number printed in the check's top right (Tesseract reads it).
+
+  Scenario: The printed line above each check is used when the check numbers say so
+    Given a check page with 4 checks
+    And the PDF text for each check printed above it instead of under it
+    And the label finder reads each check's own number printed on the check
+    When the page is extracted
+    Then checks 1 to 4 have their own check no. and amount
+    And each check's review picture includes the line above it
+
+  Scenario: The printed line under each check still works
+    Given a check page with 4 checks, PDF text under each
+    And the label finder reads each check's own number printed on the check
+    When the page is extracted
+    Then checks 1 to 4 have their own check no. and amount
+
+  # The PDF line comes from the bank, so it is right; the flag is only for a check paired with the wrong line.
+  Scenario: A check showing another check's number is flagged
+    Given a check page with 2 checks, PDF text above each
+    And check 1's PDF line says 1203
+    And the label finder reads "1203" printed on check 2, whose PDF line says 1204
+    When the page is extracted
+    Then check 2 keeps check no. "1204" from the PDF line
+    And check 2 is flagged "check no. on the check reads 1203, which is another check's line"
+
+  Scenario: A misread number that matches no check is not flagged
+    Given a check page with 2 checks, PDF text above each
+    And the label finder reads "1205" printed on check 2, whose PDF line says 1204
+    When the page is extracted
+    Then check 2 keeps check no. "1204" from the PDF line
+    And check 2 has no check-number flag
+
+  Scenario: No number read on any check: fall back to where the lines are
+    Given a check page with 4 checks, PDF text above each
+    And the label finder reads no numbers on the checks
+    When the page is extracted
+    Then checks 1 to 4 have their own check no. and amount
 
   # ── Payee only: Tesseract finds the label, Surya reads the strip next to it ─
   # Fake label finder = Tesseract word boxes; fake reader = Surya, records each call and strip.
@@ -69,6 +109,28 @@ Feature: Check Extractor speed (docs/CARD-check-extractor-speed.md)
     When the page is extracted
     Then check 2 is LOW and flagged "payee label not found"
     And no strip from check 2 is sent to the reader
+
+  Scenario: The small printed label is found on statement-size checks
+    # real Tesseract on a made-up page (statement check images are small: the label is ~10 px)
+    Given a made-up statement page with 8 checks about 700 px wide
+    And the "PAY TO THE ORDER OF" label printed about 10 px high
+    When the Tesseract label finder looks at the page
+    Then the label is found on all 8 checks
+
+  # ── Page header above the first check (17 Dec) ───────────────────────────
+
+  Scenario Outline: The account number at the top of the page is not the check no.
+    Given a check page with 2 checks, PDF text above each
+    And the page header "<header>" printed above check 1's line "<line>"
+    When the page is extracted
+    Then check 1 keeps check no. "<no>" from the PDF line
+
+    Examples:
+      | header                   | line                                  | no  |
+      | Account number: 12345678 | Check number: 637 \| Amount: $1,200.00 | 637 |
+      | Account Number 4567      | Check number: 637 \| Amount: $1,200.00 | 637 |
+      | Account #: 4567          | Check No: 637 Amount: $1,200.00       | 637 |
+      | Acct No. 4567            | Check No: 637 Amount: $1,200.00       | 637 |
 
   # ── Output ───────────────────────────────────────────────────────────────
 

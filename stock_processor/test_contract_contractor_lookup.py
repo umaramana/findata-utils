@@ -9,6 +9,10 @@ All names are invented (ACME, KLMN).
 Usage (Windows python, from stock_processor):
   python -m pytest test_contract_contractor_lookup.py
 """
+import csv
+import io
+import os
+
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
@@ -29,8 +33,8 @@ def _txn(desc, amount):
 
 
 @pytest.fixture
-def ctx():
-    return {'txns': [], 'register': None}
+def ctx(tmp_path):
+    return {'txns': [], 'register': None, 'dir': tmp_path, 'folder_before': _folder_state()}
 
 
 @given('the statement rows')
@@ -95,3 +99,30 @@ def _(ctx, name, shown):
 @then(parsers.re('the names are ' + q('a') + ', ' + q('b') + ' and ' + q('c')))
 def _(ctx, a, b, c):
     assert sorted(r['vendor_name'] for r in ctx['table']) == sorted([a, b, c]), ctx['table']
+
+
+def _folder_state():
+    d = cl.LOOKUPS_DIR
+    if not os.path.isdir(d):
+        return None
+    # names and mtimes only; never printed (real client names)
+    return sorted((n, os.path.getmtime(os.path.join(d, n))) for n in os.listdir(d))
+
+
+@when('the lookup is downloaded')
+def _(ctx):
+    ctx['download'] = cl.lookup_csv(ctx['lookup'])
+
+
+@then(parsers.re(r'the download has rows ' + q('a') + r' tagged ' + q('ta')
+                 + r' and ' + q('b') + r' tagged ' + q('tb')))
+def _(ctx, a, ta, b, tb):
+    rows = list(csv.DictReader(io.StringIO(ctx['download'].decode('utf-8-sig'))))
+    assert [(r['vendor_name'], r['tag']) for r in rows] == [(a, ta), (b, tb)], rows
+    assert list(rows[0]) == cl.LOOKUP_COLS, list(rows[0])
+
+
+@then('the lookups folder is unchanged')
+def _(ctx):
+    assert _folder_state() == ctx['folder_before'], 'lookups folder changed'
+    assert not hasattr(cl, 'add_to_client_lookup'), 'add_to_client_lookup still exists'
