@@ -27,8 +27,8 @@ from pathlib import Path
 LOOKUPS_DIR = Path(__file__).resolve().parent.parent / "stock_processor" / "lookups"
 ALIAS_COLS = ["ocr_text_norm", "vendor_name", "date_saved"]
 COGS_TAGS = {"COGS", "COST OF GOODS SOLD"}
-# Who a check can be written to: COGS vendors and contractors (Statement Extractor's
-# contractor lookup writes 'Independent Contractor' rows into the same client lookup).
+# Who a check can be written to: COGS vendors and contractors (the Statement Extractor's
+# downloaded contractor lookup has 'Independent Contractor' rows).
 PAYEE_TAGS = COGS_TAGS | {"INDEPENDENT CONTRACTOR"}
 
 # Chosen 6 Oct 2026 from 400 synthetic misreads + 48 non-vendor payees: 0 wrong vendor
@@ -36,6 +36,9 @@ PAYEE_TAGS = COGS_TAGS | {"INDEPENDENT CONTRACTOR"}
 MIN_SCORE = 0.60
 MIN_MARGIN = 0.10  # over the runner-up; this is what flags "ACME" when two vendors start ACME
 MIN_WINDOW = 3     # letters; shorter token windows ("CO", "NC") are not matched alone
+# 17 Dec: the vendor's first word must be in the OCR text, so a surname alone (or
+# another person with the same surname) is not a match. Allows one OCR slip in 4.
+FIRST_WORD_CUTOFF = 0.70
 
 
 def norm(text):
@@ -54,6 +57,24 @@ def _windows(tokens):
     return out
 
 
+def _has_first_word(ocr_norm, vendor_norm):
+    """Is the vendor's first word in the OCR text, allowing OCR misspelling?
+
+    Slides over the OCR letters with spaces removed, since OCR splits and glues
+    words at random. Words of 3 letters or fewer must equal a whole OCR word:
+    "ED" would otherwise be found inside "FRED".
+    """
+    first = vendor_norm.split()[0]
+    if len(first) <= 3:
+        return first in ocr_norm.split()
+    letters = ocr_norm.replace(" ", "")
+    for size in (len(first) - 1, len(first), len(first) + 1):
+        for i in range(len(letters) - size + 1):
+            if SequenceMatcher(None, first, letters[i:i + size]).ratio() >= FIRST_WORD_CUTOFF:
+                return True
+    return False
+
+
 def score(ocr_norm, vendor_norm):
     """Best ratio of the OCR letters vs the whole vendor name or any run of its tokens.
 
@@ -63,7 +84,7 @@ def score(ocr_norm, vendor_norm):
     vendors (KLAX) and erases the margin.
     """
     a, b = ocr_norm.replace(" ", ""), vendor_norm.replace(" ", "")
-    if not a or not b:
+    if not a or not b or not _has_first_word(ocr_norm, vendor_norm):
         return 0.0
     best = SequenceMatcher(None, a, b).ratio()
     for w in _windows(vendor_norm.split()):

@@ -6,6 +6,11 @@
 # Extractor downloads and a Tagger lookup (CSV or XLSX). Saving typed corrections is
 # dropped for now (17 Dec: the correcting interface is too clunky to use).
 # COGS rows and Independent Contractor rows are payees; Rent etc. are not.
+#
+# Surname fix (17 Dec): a match counts only if the lookup name's FIRST word,
+# allowing OCR misspelling, is in the strip. A person needs the first name, not
+# just the surname; a company needs its leading word. Found on a real run where
+# other people with the same surname were all given one contractor's name.
 
 Feature: Check payee comes from uploaded lookup files
 
@@ -52,3 +57,46 @@ Feature: Check payee comes from uploaded lookup files
 
   Scenario: The Check Extractor page does not use the lookups folder
     Then the Check Extractor page has no client picker and does not load or save lookups by client
+
+  Scenario: Same surname with a different first name is not that person
+    Given an uploaded lookup "people.csv" with
+      | vendor_name | tag                    |
+      | Andy Kalmar | Independent Contractor |
+    And the payee strip reads "Wilber Kalmar"
+    When the check is matched against the uploaded files
+    Then the Payee is blank
+    And the Flag says "type payee"
+
+  Scenario: A surname alone, with amount junk, is not a match
+    Given an uploaded lookup "people.csv" with
+      | vendor_name | tag                    |
+      | Andy Kalmar | Independent Contractor |
+    And the payee strip reads "Kalmar 15 73200"
+    When the check is matched against the uploaded files
+    Then the Payee is blank
+    And the Flag says "type payee"
+
+  Scenario: A misread first name with amount junk still matches the person
+    Given an uploaded lookup "people.csv" with
+      | vendor_name | tag                    |
+      | Andy Kalmar | Independent Contractor |
+    And the payee strip reads "To The Amdy Kalmar 15 9350"
+    When the check is matched against the uploaded files
+    Then the Payee is "Andy Kalmar"
+
+  Scenario: Two people with one surname are told apart by the first name
+    Given an uploaded lookup "people.csv" with
+      | vendor_name  | tag                    |
+      | Andy Kalmar  | Independent Contractor |
+      | Benny Kalmar | Independent Contractor |
+    And the payee strip reads "Benny Kalmer 1"
+    When the check is matched against the uploaded files
+    Then the Payee is "Benny Kalmar"
+
+  Scenario: A company still matches on its leading word
+    Given an uploaded lookup "firms.csv" with
+      | vendor_name      | tag                    |
+      | KLMN Stone Works | Independent Contractor |
+    And the payee strip reads "* KLMN 1,380"
+    When the check is matched against the uploaded files
+    Then the Payee is "KLMN Stone Works"
