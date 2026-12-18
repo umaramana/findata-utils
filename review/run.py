@@ -67,6 +67,22 @@ def _parse_args():
     return ap.parse_args()
 
 
+
+def _not_extracted(unread: list, mode: str) -> list:
+    """Documents this mode could not extract at all, as compare's skipped entries (Contract compare/02):
+    a file that cannot be opened is UNREAD, any other whole-document error is failed. The reason is fixed
+    text, never the exception (it may name the file or a value). Gate skips and single unread pages are not here."""
+    import extract
+    out, seen = [], set()
+    for u in unread:
+        if u["mode"] != mode or u["step"] in ("eligibility gate", "page read") or u["source_file"] in seen:
+            continue
+        seen.add(u["source_file"])
+        status, reason = ("UNREAD", "file cannot be opened") if u["step"] == "file open" else ("failed", "extraction error")
+        out.append({"source_file": u["source_file"], "status": status, "reason": reason,
+                    "form": extract.guess_form_type(u["source_file"])})
+    return out
+
 def main():
     check_dependencies()
     # Import review's own modules only after dependencies are confirmed present -
@@ -197,10 +213,11 @@ def main():
         extractions_by_mode["local"] = results
 
     print("Step 2: comparing to Drake return")
-    comparisons_by_mode = {
-        mode: compare.compare(results, drake_path, skipped=skipped)
-        for mode, results in extractions_by_mode.items() if results or skipped
-    }
+    comparisons_by_mode = {}
+    for mode in modes:
+        results, not_counted = extractions_by_mode.get(mode, []), _not_extracted(unread, mode)
+        if results or skipped or not_counted:
+            comparisons_by_mode[mode] = compare.compare(results, drake_path, skipped=skipped + not_counted)
 
     ab_rows = None
     if args.mode == "both":

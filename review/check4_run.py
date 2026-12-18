@@ -164,6 +164,13 @@ def main():
 
     print("\nComparison to the Drake return (source totals vs return; $1 tolerance)")
     skipped = [{"source_file": path.name, "reason": reason} for _, path, reason in ineligible]
+    # A document that failed redaction gate or extraction is "failed": its lines are INCOMPLETE (Contract compare/02).
+    seen = set()
+    for u in unread:
+        if u["step"] in ("redaction gate", "extraction") and u["source_file"] not in seen:
+            seen.add(u["source_file"])
+            skipped.append({"source_file": u["source_file"], "status": "failed", "reason": "extraction error",
+                            "form": extract.guess_form_type(u["source_file"])})
     rows = compare.compare(results, drake_path, skipped=skipped)
     for row in rows:
         line = f"  {row.category:<24} {row.status:<14} docs_contributing={len({c[0] for c in row.contributions})}"

@@ -26,6 +26,7 @@ import redact
 import report
 
 scenarios('features/compare/01_incomplete_lines.feature')
+scenarios('features/compare/02_unread_lines.feature')
 
 # Line names in the feature files -> compare.py categories.
 _LINE = {
@@ -42,6 +43,8 @@ _FIELD = {
     "tax-exempt interest": "box_8_tax_exempt_interest",
     "taxable interest": "box_1_interest_income",
     "ordinary dividends": "box_1a_ordinary_dividends",
+    "savings bond interest": "box_3_us_savings_bonds_treasury_interest",
+    "state income tax": "box_17_state_income_tax",
 }
 
 
@@ -79,11 +82,55 @@ def drake_shows(ctx, datatable):
 
 @given(parsers.re(r'"(?P<name>[^"]+)" was extracted with (?P<rest>.+)$'))
 def extracted_with(ctx, name, rest):
-    fields = {}
+    ctx['extracted'].append(_parsed_result(name, rest))
+
+
+def _parsed_result(name, rest):
+    """'<line> N' | '<line> null' (blank on the form) | '<line> rejected' | '<line> not returned'."""
+    fields, rejected, not_returned = {}, [], []
     for part in rest.split(' and '):
-        m = re.fullmatch(r'(.+?) (\d+)', part.strip())
-        fields[_FIELD[m.group(1)]] = float(m.group(2))
-    ctx['extracted'].append(_result(name, fields))
+        m = re.fullmatch(r'(.+?) (\d+|null|rejected|not returned)', part.strip())
+        field_name, what = _FIELD[m.group(1)], m.group(2)
+        if what == "not returned":
+            not_returned.append(field_name)
+        elif what in ("null", "rejected"):
+            fields[field_name] = None
+            if what == "rejected":
+                rejected.append(field_name)
+        else:
+            fields[field_name] = float(what)
+    result = _result(name, fields)
+    result.verification_failures, result.not_returned = rejected, not_returned
+    result.page_routes = ["text"]
+    return result
+
+
+@given(parsers.re(r'"(?P<name>[^"]+)" was extracted from page 1 with (?P<rest>.+), page 2 UNREAD$'))
+def extracted_page_1(ctx, name, rest):
+    result = _parsed_result(name, rest)
+    result.page_routes = ["text", "image"]
+    result.unread_pages = [{"source_file": name, "page": 2, "reason": "no text layer"}]
+    ctx['extracted'].append(result)
+
+
+@given(parsers.parse('"{name}" was UNREAD (no page has a text layer)'))
+def unread_no_text(ctx, name):
+    result = _result(name, {})
+    result.page_routes = ["image"]
+    result.unread_pages = [{"source_file": name, "page": 1, "reason": "no text layer"}]
+    ctx['extracted'].append(result)
+
+
+@given(parsers.parse('"{name}" was UNREAD (the file cannot be opened)'))
+def unread_cannot_open(ctx, name):
+    ctx['skipped'].append({"source_file": name, "status": "UNREAD", "reason": "file cannot be opened",
+                           "form": extract.guess_form_type(name)})
+
+
+@given(parsers.parse('"{name}" failed (extraction raised an error)'))
+def failed_extraction(ctx, name):
+    ctx['skipped'].append({"source_file": name, "status": "failed", "reason": "extraction error",
+                           "form": extract.guess_form_type(name)})
 
 
 @given(parsers.parse('"{name}" was skipped as "{reason}"'))
@@ -206,6 +253,11 @@ def row_incomplete(ctx, line):
 @then(parsers.parse('the {line} row says "{text}"'))
 def row_says(ctx, line, text):
     assert _row(ctx, line).note == text
+
+
+@then('all five rows are INCOMPLETE')
+def all_incomplete(ctx):
+    assert [r.status for r in ctx['rows']] == ["INCOMPLETE"] * 5
 
 
 @then('the rows are')
