@@ -24,6 +24,7 @@ import redact
 scenarios('features/run/01_local_no_redaction.feature')
 scenarios('features/run/02_progress.feature')
 scenarios('features/run/03_several_w2_guard.feature')
+scenarios('features/run/04_split_by_ein.feature')
 
 _PROGRESS = re.compile(r"^doc \d+/\d+ done, ")
 _TIME = re.compile(r"(?<=done, )[^,]+(?=, )")
@@ -65,7 +66,7 @@ def _pages_pdf(path, pages):
 
 
 def _two_w2s(path):
-    _pages_pdf(path, [_w2_page("12-3456789", "75000.00", "Copy B"), _w2_page("98-7654321", "40000.00", "Copy B")])
+    _pages_pdf(path, [_w2_page("12-3456789", "75000.00", "Copy B"), _w2_page("12-3456789", "50000.00", "Copy B")])
 
 
 def _result(name, mode, kind="extracted", fields=None):
@@ -129,7 +130,7 @@ _OUTCOME = {
 }
 
 
-@given(parsers.re(r'the extraction (?P<outcome>(?!of ").+)$'))
+@given(parsers.re(r'the extraction (?P<outcome>(?!of ).+)$'))
 def the_extraction(ctx, outcome):
     kind = _OUTCOME[outcome]
     for name in ctx['names']:
@@ -191,6 +192,54 @@ def document_interest(ctx, name, amount):
     ctx['fields'][name] = {"box_1_interest_income": float(amount)}
 
 
+@given(parsers.parse('the document "{name}" with W-2 pages:'))
+def document_w2_table(ctx, name, datatable):
+    head, rows = datatable[0], datatable[1:]
+    spec = []
+    for k, row in enumerate(rows):
+        cell = dict(zip(head, row))
+        ein = None if cell["EIN"] == "(none)" else cell["EIN"]
+        lines = _w2_page(ein, cell["box 1"], cell.get("copy", _COPIES[k]))
+        if "box 2" in cell:
+            lines.insert(4, f"2 Federal income tax withheld {cell['box 2']}")
+        if "state row" in cell:
+            state, wages = cell["state row"].split()
+            lines.insert(4, f"15 State {state} 16 State wages, tips, etc. {wages}")
+        spec.append(lines)
+    _pages_pdf(ctx['docs'] / name, spec)
+    ctx['split'] = True
+
+
+@given(parsers.parse('the extraction of the pages for EIN "{ein}" fails'))
+def split_group_fails(ctx, ein):
+    ctx.setdefault('fail_eins', set()).add(ein)
+
+
+@given(parsers.parse('the return has wages {wages:d}'))
+def return_wages_only(ctx, wages):
+    ctx['drake']['wages'] = float(wages)
+
+
+def _split_answer(ctx, pdf):
+    """Fake extraction of a W-2 PDF from its text: EINs, box 1, box 2; records the pages kept after dedup."""
+    tokens = extract.extract_page_tokens(pdf)
+    routes = [extract._page_route(t) for t in tokens]
+    kept = len(tokens) - len(extract._drop_copy_pages(tokens, routes, [None] * len(tokens))[3])
+    with fitz.open(pdf) as doc:
+        text = "\n".join(page.get_text() for page in doc)
+    eins = sorted(set(re.findall(r"\b\d{2}-\d{7}\b", text)))
+    ctx['calls'].append(("local", Path(pdf), kept, eins))
+    if set(eins) & ctx.get('fail_eins', set()):
+        raise RuntimeError("synthetic extraction error")
+    box1 = re.search(r"compensation ([\d.]+)", text)
+    box2 = re.search(r"withheld ([\d.]+)", text)
+    fields = {"box_1_wages": float(box1.group(1)) if box1 else None}
+    if box2:
+        fields["box_2_federal_withheld"] = float(box2.group(1))
+    return extract.ExtractionResult(form_type="W-2", source_file=Path(pdf).name, extraction_mode="local",
+                                    extraction_time_ms=1, fields=fields, page_routes=["text"])
+
+
 # ── When ─────────────────────────────────────────────────────────────────────────
 
 def _run(ctx, monkeypatch, capsys, mode, names_ssns=True):
@@ -204,6 +253,8 @@ def _run(ctx, monkeypatch, capsys, mode, names_ssns=True):
         return [redact.RedactionResult(p.name, Path(out) / p.name, "OK") for p in sorted(Path(src).glob("*.pdf"))]
 
     def fake_local(pdf, *a, **k):
+        if ctx.get('split'):
+            return _split_answer(ctx, pdf)
         calls.append(("local", Path(pdf)))
         return _answer(ctx, Path(pdf).name, "local")
 
@@ -359,3 +410,43 @@ def local_not_called(ctx, name):
 def row_is(ctx, line, text):
     row = next(r for r in ctx['rows'] if r.category == _LINE[line])
     assert (row.note if text.startswith("INCOMPLETE") else row.status) == text
+
+
+def _split_calls(ctx):
+    return [c for c in ctx['calls'] if c[0] == "local"]
+
+
+@then('extract_local is called twice, once per EIN, each time with one page')
+def called_per_ein(ctx):
+    calls = _split_calls(ctx)
+    assert len(calls) == 2
+    assert all(c[1].parent != ctx['docs'] and c[2] == 1 and len(c[3]) == 1 for c in calls)
+    assert calls[0][3] != calls[1][3]
+
+
+@then('extract_local is called once, with one page')
+def called_once_one_page(ctx):
+    calls = _split_calls(ctx)
+    assert len(calls) == 1 and calls[0][2] == 1
+
+
+@then(parsers.re(r'the (?P<line>.+?) row is "(?P<status>\w+)" with (?P<n>\d+) W-2s? contributing$'))
+def row_with_contributors(ctx, line, status, n):
+    row = next(r for r in ctx['rows'] if r.category == _LINE[line])
+    assert row.status == status
+    sources = [src for src, _f, _v in row.contributions]
+    assert len(sources) == int(n)
+    if int(n) > 1:
+        assert sources == [f"acme_w2.pdf (employer {k} of {n})" for k in range(1, int(n) + 1)]
+
+
+@then('no temporary PDF is left on disk')
+def no_temp_pdf(ctx):
+    assert all(not c[1].exists() for c in _split_calls(ctx))
+    assert [p.name for p in ctx['docs'].iterdir()] == ["acme_w2.pdf"]
+
+
+@then(parsers.parse('nothing from "{name}" is summed'))
+def nothing_summed(ctx, name):
+    for row in ctx['rows']:
+        assert not any(src.startswith(name) for src, _f, _v in row.contributions)

@@ -75,13 +75,63 @@ def _not_extracted(unread: list, mode: str) -> list:
     import extract
     out, seen = [], set()
     for u in unread:
-        if u["mode"] != mode or u["step"] in ("eligibility gate", "W-2 guard", "page read") or u["source_file"] in seen:
+        if u["mode"] != mode or u["step"] in ("eligibility gate", "W-2 guard", "W-2 split", "page read") \
+                or u["source_file"] in seen:
             continue
         seen.add(u["source_file"])
         status, reason = ("UNREAD", "file cannot be opened") if u["step"] == "file open" else ("failed", "extraction error")
         out.append({"source_file": u["source_file"], "status": status, "reason": reason,
                     "form": extract.guess_form_type(u["source_file"])})
     return out
+
+def _extract_split(pdf, groups, ollama_url, model, json_dir):
+    """Item 2b (run Contract 04), local mode only: each EIN's pages go to their own temporary PDF and
+    are extracted with the unchanged extractor (it dedups copy pages within each). Returns
+    (results, failure, state). Results are labelled "<file> (employer k of n)", no EIN. If any group
+    fails, is UNREAD, or has a rejected or not-returned summed box, failure is one skipped entry for
+    the whole file and results is empty: nothing from the file is summed (decision 5)."""
+    import tempfile
+    import fitz
+    import compare
+    import extract
+    n, results, failure, states = len(groups), [], None, []
+    with tempfile.TemporaryDirectory() as tmp, fitz.open(pdf) as src:
+        for k, pages in enumerate(groups, 1):
+            label = f"employer {k} of {n}"
+            part = Path(tmp) / f"{pdf.stem}_employer_{k}.pdf"
+            with fitz.open() as new:
+                for p in pages:
+                    new.insert_pdf(src, from_page=p, to_page=p)
+                new.save(part)
+            try:
+                result = extract.extract_local(part, ollama_url=ollama_url, model=model, form_hint="W-2")
+            except Exception:
+                failure, states = ("failed", f"{label}: extraction error"), states + ["failed"]
+                break
+            state = _progress_state(result)
+            states.append(state)
+            rejected = [f for f in result.verification_failures if compare.categorize_field(f)]
+            missing = [f for f in result.not_returned if compare.categorize_field(f)]
+            if state == "UNREAD":
+                failure = ("UNREAD", f"{label}: no page read")
+            elif rejected:
+                failure = ("rejected", f"{label}: {rejected[0]}")
+            elif missing:
+                failure = ("failed", f"{label}: {missing[0]} not returned")
+            if failure:
+                break
+            result.source_file = f"{pdf.name} ({label})"
+            results.append(result)
+    for state in ("failed", "UNREAD", "partial", "read"):
+        if state in states:
+            break
+    if failure:
+        return [], {"source_file": pdf.name, "status": failure[0], "reason": failure[1],
+                    "form": "W-2", "step": "W-2 split"}, state
+    for result in results:
+        _write_extraction_json(json_dir, result)
+    return results, None, state
+
 
 def _progress_state(result):
     """read | partial | UNREAD for a document that came back (run Contract 02)."""
@@ -130,10 +180,15 @@ def main():
         print(f"Eligibility: {len(skipped)} of {len(source_pdfs)} document(s) skipped (not extracted)")
     # W-2 guard (item 2a): reads the ORIGINAL file here, in every mode, before copy-page dedup.
     # A file whose W-2 pages are not all copies of one W-2 is not extracted; it feeds the W-2 lines.
-    guarded = [(p, w2_guard.check(p)) for p in eligible_pdfs]
-    skipped += [{"source_file": p.name, "reason": r, "form": "W-2", "step": "W-2 guard"} for p, r in guarded if r]
-    eligible_pdfs = [p for p, r in guarded if not r]
+    # Item 2b: a file whose W-2 pages show different EINs (each EIN's pages all copies of one W-2)
+    # is split by EIN in local mode; in API mode it stays not handled (decision 4).
+    plans = [(p, w2_guard.plan(p)) for p in eligible_pdfs]
+    skipped += [{"source_file": p.name, "reason": w2_guard.NOT_HANDLED, "form": "W-2", "step": "W-2 guard"}
+                for p, plan in plans if plan is not None]
+    eligible_pdfs = [p for p, plan in plans if plan is None]
+    splits = {p.name: plan for p, plan in plans if isinstance(plan, list)}
     skipped_names = {s["source_file"] for s in skipped}
+    local_skipped = [s for s in skipped if s["source_file"] not in splits]
 
     out_dir = Path(args.output).resolve() if args.output else (
         Path(__file__).resolve().parent / "review_runs" / time.strftime("%Y%m%d_%H%M%S")
@@ -161,6 +216,8 @@ def main():
     local_model = None
     for mode in modes:
         for s in skipped:
+            if mode == "local" and s["source_file"] in splits:
+                continue
             if s.get("step") == "W-2 guard":
                 unread.append({"source_file": s["source_file"], "mode": mode, "step": "W-2 guard",
                                "reason": s["reason"]})
@@ -227,6 +284,19 @@ def main():
                 unread.append({"source_file": pdf.name, "mode": "local", "step": "model resolution", "reason": str(e)})
         for i, pdf in enumerate(source_pdfs, 1):
             started, state = time.monotonic(), "failed"
+            if pdf.name in splits:
+                if local_model:
+                    split_results, failure, state = _extract_split(pdf, splits[pdf.name], ollama_url,
+                                                                   local_model, extractions_dir / "local")
+                    results += split_results
+                    if failure:
+                        local_skipped.append(failure)
+                        unread.append({"source_file": pdf.name, "mode": "local", "step": "W-2 split",
+                                       "reason": f"{failure['status']}: {failure['reason']}"})
+                    print(f"  SPLIT    {pdf.name}: {len(splits[pdf.name])} employer(s), "
+                          f"{'not summed' if failure else 'summed'}")
+                _progress(i, len(source_pdfs), time.monotonic() - started, state)
+                continue
             if pdf.name in skipped_names:
                 _progress(i, len(source_pdfs), 0.0, "skipped")
                 continue
@@ -256,8 +326,9 @@ def main():
     comparisons_by_mode = {}
     for mode in modes:
         results, not_counted = extractions_by_mode.get(mode, []), _not_extracted(unread, mode)
-        if results or skipped or not_counted:
-            comparisons_by_mode[mode] = compare.compare(results, drake_path, skipped=skipped + not_counted)
+        mode_skipped = local_skipped if mode == "local" else skipped
+        if results or mode_skipped or not_counted:
+            comparisons_by_mode[mode] = compare.compare(results, drake_path, skipped=mode_skipped + not_counted)
 
     ab_rows = None
     if args.mode == "both":

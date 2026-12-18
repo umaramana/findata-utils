@@ -4,6 +4,8 @@
 # fake that records its calls. Names, EINs and amounts are invented (ACME, KLMN).
 # A "W-2 page" = a page with a text layer showing "W-2" and "Employer identification number".
 # The guard reads the ORIGINAL file's text on this machine (no model, nothing sent), in every mode.
+# Different EINs in local mode: see 04 (item 2b). In API mode they stay not handled.
+# 18 Dec 2026 (user-approved): the two-EIN examples here became the same-EIN, different-box-1 file.
 
 Feature: Several W-2s in one file are caught before copy-page dedup
   Copy-page dedup drops every copy page after the first. That is right for Copy B / C / 2 of one W-2,
@@ -25,7 +27,6 @@ Feature: Several W-2s in one file are caught before copy-page dedup
       | pages                                                                    | outcome                                        |
       | 12-3456789 75000.00 / 12-3456789 75000.00 / 12-3456789 75000.00          | extracted once, pages 2 and 3 dropped as copies |
       | 12-3456789 75000.00                                                      | extracted once, nothing dropped                 |
-      | 12-3456789 75000.00 / 98-7654321 40000.00                                | not handled                                    |
       | 12-3456789 75000.00 / 12-3456789 50000.00                                | not handled                                    |
       | 12-3456789 75000.00 / (no EIN) 75000.00                                  | not handled                                    |
       | 12-3456789 75000.00 / 12-3456789 (no box 1)                              | not handled                                    |
@@ -33,7 +34,7 @@ Feature: Several W-2s in one file are caught before copy-page dedup
   @new
   Scenario: A file not handled feeds INCOMPLETE, never FLAG
     # why: item 2a - wages from one of two W-2s would show as a false FLAG
-    Given the document "acme_w2.pdf" with W-2 pages "12-3456789 75000.00 / 98-7654321 40000.00"
+    Given the document "acme_w2.pdf" with W-2 pages "12-3456789 75000.00 / 12-3456789 50000.00"
     When run.py runs with --mode local
     Then extract_local is not called for "acme_w2.pdf"
     And the wages row is "INCOMPLETE - document 1 skipped: multiple documents in one file - not handled"
@@ -41,7 +42,7 @@ Feature: Several W-2s in one file are caught before copy-page dedup
 
   @new
   Scenario: Lines the file does not feed compare as before
-    Given the document "acme_w2.pdf" with W-2 pages "12-3456789 75000.00 / 98-7654321 40000.00"
+    Given the document "acme_w2.pdf" with W-2 pages "12-3456789 75000.00 / 12-3456789 50000.00"
     And the document "klmn_1099-int.pdf" whose extraction gives taxable interest 1900
     And the return has taxable interest 1900
     When run.py runs with --mode local
