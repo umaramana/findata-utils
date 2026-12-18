@@ -123,14 +123,18 @@ def main():
     redacted_dir = out_dir / "redacted"
     extractions_dir = out_dir / "extractions"
 
-    print(f"Step 0: redacting {len(source_pdfs)} document(s) -> {redacted_dir}")
-    try:
-        redaction_results = redact.redact_folder(docs_dir, redacted_dir, _to_list(args.names), _to_list(args.ssns))
-    except ValueError as e:
-        sys.exit(str(e))
+    # Step 0 redaction exists only for what is sent to the API: local mode reads the
+    # originals on this machine and skips it entirely (run Contract 01).
+    redaction_results = []
+    if args.mode != "local":
+        print(f"Step 0: redacting {len(source_pdfs)} document(s) -> {redacted_dir}")
+        try:
+            redaction_results = redact.redact_folder(docs_dir, redacted_dir, _to_list(args.names), _to_list(args.ssns))
+        except ValueError as e:
+            sys.exit(str(e))
+        for r in redaction_results:
+            print(f"  {r.status:<6} {r.source_file}")
     redaction_by_file = {r.source_file: r for r in redaction_results}
-    for r in redaction_results:
-        print(f"  {r.status:<6} {r.source_file}")
 
     modes = ["api", "local"] if args.mode == "both" else [args.mode]
     extractions_by_mode = {}
