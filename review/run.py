@@ -4,7 +4,7 @@
     python run.py --docs ./client_docs --drake ./return.pdf --mode local
     python run.py --docs ./client_docs --drake ./return.pdf --mode both
 
-Pipeline: redact (Step 0, always) -> extract (Step 1, Claude API and/or local
+Pipeline: redact (Step 0, api/both only) -> extract (Step 1, Claude API and/or local
 Ollama) -> compare to the Drake return (Step 2) -> write one HTML report
 (Step 3). No document that fails to produce an extraction is ever dropped
 silently - it's recorded under "Unread documents" in the report.
@@ -83,6 +83,18 @@ def _not_extracted(unread: list, mode: str) -> list:
                     "form": extract.guess_form_type(u["source_file"])})
     return out
 
+def _progress_state(result):
+    """read | partial | UNREAD for a document that came back (run Contract 02)."""
+    if result.unread_pages and "text" not in result.page_routes:
+        return "UNREAD"
+    return "partial" if result.status == "partial" else "read"
+
+
+def _progress(i, n, seconds, state):
+    """One stderr line per document: no file name, no value (run Contract 02)."""
+    print(f"doc {i}/{n} done, {seconds:.1f}s, {state}", file=sys.stderr, flush=True)
+
+
 def main():
     check_dependencies()
     # Import review's own modules only after dependencies are confirmed present -
@@ -113,6 +125,7 @@ def main():
     screen_results = eligibility.screen(source_pdfs)
     skipped = [{"source_file": p.name, "reason": r} for p, r in screen_results if r]
     eligible_pdfs = [p for p, r in screen_results if not r]
+    skipped_names = {s["source_file"] for s in skipped}
     if skipped:
         print(f"Eligibility: {len(skipped)} of {len(source_pdfs)} document(s) skipped (not extracted)")
 
@@ -151,39 +164,45 @@ def main():
 
         client = anthropic.Anthropic(api_key=args.api_key) if args.api_key else anthropic.Anthropic()
         results, auth_failed = [], False
-        for pdf in eligible_pdfs:
+        for i, pdf in enumerate(source_pdfs, 1):
+            started, state = time.monotonic(), "failed"
+            if pdf.name in skipped_names:
+                _progress(i, len(source_pdfs), 0.0, "skipped")
+                continue
             redaction = redaction_by_file.get(pdf.name)
             if auth_failed:
                 unread.append({"source_file": pdf.name, "mode": "api", "step": "extraction",
                                 "reason": "skipped after earlier auth/connection failure"})
-                continue
-            if redaction is None:
+            elif redaction is None:
                 unread.append({"source_file": pdf.name, "mode": "api", "step": "redaction",
                                 "reason": "no redaction result (unexpected)"})
-                continue
-            form_hint = extract.guess_form_type(pdf.name)
-            try:
-                result = extract.extract_api(redaction, client, model=api_model, form_hint=form_hint)
-                results.append(result)
-                _write_extraction_json(extractions_dir / "api", result)
-                print(f"  {result.status.upper():<9} {pdf.name} ({result.extraction_time_ms} ms)")
-            except extract.RedactionGateError as e:
-                unread.append({"source_file": pdf.name, "mode": "api", "step": "redaction gate", "reason": str(e)})
-                print(f"  BLOCKED {pdf.name}: {e}")
-            except extract.UnreadableDocument as e:
-                # §3.1 - a first-class output category, not lumped in with a
-                # model/network extraction failure.
-                unread.append({"source_file": pdf.name, "mode": "api", "step": "file open", "reason": str(e)})
-                print(f"  UNREADABLE {pdf.name}: {e}")
-            except (anthropic.AuthenticationError, anthropic.APIConnectionError) as e:
-                auth_failed = True
-                unread.append({"source_file": pdf.name, "mode": "api", "step": "extraction",
-                                "reason": f"{type(e).__name__}: {e}"})
-                print(f"  FAIL   {pdf.name}: {e} - aborting remaining API calls")
-            except Exception as e:
-                unread.append({"source_file": pdf.name, "mode": "api", "step": "extraction",
-                                "reason": f"{type(e).__name__}: {e}"})
-                print(f"  FAIL   {pdf.name}: {e}")
+            else:
+                form_hint = extract.guess_form_type(pdf.name)
+                try:
+                    result = extract.extract_api(redaction, client, model=api_model, form_hint=form_hint)
+                    results.append(result)
+                    _write_extraction_json(extractions_dir / "api", result)
+                    state = _progress_state(result)
+                    print(f"  {result.status.upper():<9} {pdf.name} ({result.extraction_time_ms} ms)")
+                except extract.RedactionGateError as e:
+                    unread.append({"source_file": pdf.name, "mode": "api", "step": "redaction gate", "reason": str(e)})
+                    print(f"  BLOCKED {pdf.name}: {e}")
+                except extract.UnreadableDocument as e:
+                    # §3.1 - a first-class output category, not lumped in with a
+                    # model/network extraction failure.
+                    state = "UNREAD"
+                    unread.append({"source_file": pdf.name, "mode": "api", "step": "file open", "reason": str(e)})
+                    print(f"  UNREADABLE {pdf.name}: {e}")
+                except (anthropic.AuthenticationError, anthropic.APIConnectionError) as e:
+                    auth_failed = True
+                    unread.append({"source_file": pdf.name, "mode": "api", "step": "extraction",
+                                    "reason": f"{type(e).__name__}: {e}"})
+                    print(f"  FAIL   {pdf.name}: {e} - aborting remaining API calls")
+                except Exception as e:
+                    unread.append({"source_file": pdf.name, "mode": "api", "step": "extraction",
+                                    "reason": f"{type(e).__name__}: {e}"})
+                    print(f"  FAIL   {pdf.name}: {e}")
+            _progress(i, len(source_pdfs), time.monotonic() - started, state)
         extractions_by_mode["api"] = results
 
     if "local" in modes:
@@ -196,24 +215,31 @@ def main():
             print(f"  {e}")
             for pdf in eligible_pdfs:
                 unread.append({"source_file": pdf.name, "mode": "local", "step": "model resolution", "reason": str(e)})
-        if local_model:
-            for pdf in eligible_pdfs:
+        for i, pdf in enumerate(source_pdfs, 1):
+            started, state = time.monotonic(), "failed"
+            if pdf.name in skipped_names:
+                _progress(i, len(source_pdfs), 0.0, "skipped")
+                continue
+            if local_model:
                 form_hint = extract.guess_form_type(pdf.name)
                 try:
                     result = extract.extract_local(pdf, ollama_url=ollama_url, model=local_model, form_hint=form_hint)
                     results.append(result)
                     _write_extraction_json(extractions_dir / "local", result)
+                    state = _progress_state(result)
                     print(f"  {result.status.upper():<9} {pdf.name} ({result.extraction_time_ms} ms)")
                     for u in result.unread_pages:
                         unread.append({"source_file": pdf.name, "mode": "local", "step": "page read",
                                        "reason": f"UNREAD page {u['page']}: {u['reason']}"})
                 except extract.UnreadableDocument as e:
+                    state = "UNREAD"
                     unread.append({"source_file": pdf.name, "mode": "local", "step": "file open", "reason": str(e)})
                     print(f"  UNREADABLE {pdf.name}: {e}")
                 except Exception as e:
                     unread.append({"source_file": pdf.name, "mode": "local", "step": "extraction",
                                     "reason": f"{type(e).__name__}: {e}"})
                     print(f"  FAIL   {pdf.name}: {e}")
+            _progress(i, len(source_pdfs), time.monotonic() - started, state)
         extractions_by_mode["local"] = results
 
     print("Step 2: comparing to Drake return")

@@ -8,6 +8,7 @@ gate and the Drake lines are fakes that record their calls. All names are invent
 Usage (WSL, from review/):
   .venv/bin/python -m pytest test_contract_run.py
 """
+import re
 import sys
 from pathlib import Path
 
@@ -21,6 +22,10 @@ import extract
 import redact
 
 scenarios('features/run/01_local_no_redaction.feature')
+scenarios('features/run/02_progress.feature')
+
+_PROGRESS = re.compile(r"^doc \d+/\d+ done, ")
+_TIME = re.compile(r"(?<=done, )[^,]+(?=, )")
 
 
 def _pdf(path, lines):
@@ -32,16 +37,35 @@ def _pdf(path, lines):
     doc.close()
 
 
-def _result(name, mode):
-    return extract.ExtractionResult(form_type=extract.guess_form_type(name) or "unknown", source_file=name,
-                                    extraction_mode=mode, extraction_time_ms=1, fields={})
+def _result(name, mode, kind="extracted", fields=None):
+    r = extract.ExtractionResult(form_type=extract.guess_form_type(name) or "unknown", source_file=name,
+                                 extraction_mode=mode, extraction_time_ms=1, fields=dict(fields or {}),
+                                 page_routes=["text"])
+    if kind == "reduced confidence":
+        r.field_confidence = {"box_1_wages": "reduced"}
+    elif kind == "partial":
+        r.page_routes = ["text", "image"]
+        r.unread_pages = [{"source_file": name, "page": 2, "reason": "no text layer"}]
+    elif kind == "UNREAD":
+        r.page_routes = ["image"]
+        r.unread_pages = [{"source_file": name, "page": 1, "reason": "no text layer"}]
+    return r
+
+
+def _answer(ctx, name, mode):
+    kind = ctx['behaviour'].get(name, "extracted")
+    if kind == "unopenable":
+        raise extract.UnreadableDocument("synthetic: cannot open")
+    if kind == "error":
+        raise RuntimeError("synthetic extraction error")
+    return _result(name, mode, kind, ctx['fields'].get(name))
 
 
 @pytest.fixture
 def ctx(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     c = {'tmp': tmp_path, 'docs': tmp_path / "docs", 'out': tmp_path / "out", 'calls': [],
-         'stdout': "", 'exit': None}
+         'stdout': "", 'stderr': "", 'exit': None, 'behaviour': {}, 'fields': {}, 'gate_skips': set()}
     c['docs'].mkdir()
     monkeypatch.setattr(compare, 'extract_drake_lines', lambda _path: {})
     return c
@@ -53,6 +77,46 @@ def ctx(tmp_path, monkeypatch):
 def documents(ctx, names):
     for name in [n.strip() for n in names.split(",")]:
         _pdf(ctx['docs'] / name, ["ACME synthetic document"])
+    ctx['names'] = [n.strip() for n in names.split(",")]
+
+
+@given(parsers.parse('every extraction returns state "{state}"'))
+def every_extraction(ctx, state):
+    assert state == "extracted"
+
+
+_OUTCOME = {
+    'returns state "extracted"': "extracted",
+    'returns state "reduced confidence"': "reduced confidence",
+    'returns state "partial" with some page read': "partial",
+    'has every page UNREAD (no text layer)': "UNREAD",
+    'raises UnreadableDocument (file cannot be open)': "unopenable",
+    'raises any other error': "error",
+    'is skipped by the eligibility gate': "gate",
+    'is skipped by the W-2 guard (not handled)': "guard",
+}
+
+
+@given(parsers.re(r'the extraction (?P<outcome>(?!of ").+)$'))
+def the_extraction(ctx, outcome):
+    kind = _OUTCOME[outcome]
+    if kind == "guard":
+        pytest.skip("the W-2 guard is item 2a, not built yet - this row is wired when 2a is built")
+    for name in ctx['names']:
+        if kind == "gate":
+            ctx['gate_skips'].add(name)
+        else:
+            ctx['behaviour'][name] = kind
+
+
+@given(parsers.parse('the extraction of "{name}" returns {field} = {amount:f}'))
+def extraction_returns(ctx, name, field, amount):
+    ctx['fields'][name] = {field: amount}
+
+
+@given(parsers.parse('"{name}" is skipped by the eligibility gate'))
+def gate_skips(ctx, name):
+    ctx['gate_skips'].add(name)
 
 
 # ── When ─────────────────────────────────────────────────────────────────────────
@@ -69,13 +133,14 @@ def _run(ctx, monkeypatch, capsys, mode, names_ssns=True):
 
     def fake_local(pdf, *a, **k):
         calls.append(("local", Path(pdf)))
-        return _result(Path(pdf).name, "local")
+        return _answer(ctx, Path(pdf).name, "local")
 
     def fake_api(redaction, client, *a, **k):
         calls.append(("api", redaction))
-        return _result(redaction.source_file, "api")
+        return _answer(ctx, redaction.source_file, "api")
 
-    monkeypatch.setattr(eligibility, 'screen', lambda paths: [(Path(p), None) for p in paths])
+    monkeypatch.setattr(eligibility, 'screen', lambda paths: [
+        (Path(p), "synthetic: not eligible" if Path(p).name in ctx['gate_skips'] else None) for p in paths])
     monkeypatch.setattr(redact, 'redact_folder', fake_redact)
     monkeypatch.setattr(extract, 'extract_local', fake_local)
     monkeypatch.setattr(extract, 'extract_api', fake_api)
@@ -92,7 +157,12 @@ def _run(ctx, monkeypatch, capsys, mode, names_ssns=True):
         run.main()
     except SystemExit as e:
         ctx['exit'] = e.code
-    ctx['stdout'] = capsys.readouterr().out
+    captured = capsys.readouterr()
+    ctx['stdout'], ctx['stderr'] = captured.out, captured.err
+
+
+def _progress_lines(ctx):
+    return [line for line in ctx['stderr'].splitlines() if _PROGRESS.match(line)]
 
 
 @when(parsers.parse('run.py runs with --mode {mode} and no --names and no --ssns'))
@@ -149,3 +219,32 @@ def api_gets_redacted(ctx):
     given_ = [c[1] for c in ctx['calls'] if c[0] == "api"]
     assert sorted(r.source_file for r in given_) == sorted(p.name for p in ctx['docs'].glob("*.pdf"))
     assert all(isinstance(r, redact.RedactionResult) and r.status == "OK" for r in given_)
+
+
+@then('stderr has exactly these lines, with any time:')
+def stderr_exactly(ctx, datatable):
+    assert [_TIME.sub("<time>", line) for line in _progress_lines(ctx)] == [row[0] for row in datatable]
+
+
+@then(parsers.parse('each time matches "{pattern}"'))
+def each_time_matches(ctx, pattern):
+    times = [_TIME.search(line).group(0) for line in _progress_lines(ctx)]
+    assert times and all(re.match(pattern, t) for t in times)
+
+
+@then(parsers.parse('stderr has the line "{line}"'))
+def stderr_has_line(ctx, line):
+    assert line in [_TIME.sub("<time>", l) for l in _progress_lines(ctx)]
+
+
+@then('no stderr progress line contains "acme", "klmn", ".pdf" or "75000"')
+def no_names_or_values(ctx):
+    lines = _progress_lines(ctx)
+    assert lines and not any(bad in l.lower() for l in lines for bad in ("acme", "klmn", ".pdf", "75000"))
+
+
+@then(parsers.parse('stderr has {n:d} progress lines: {expected}'))
+def stderr_n_lines(ctx, n, expected):
+    want = re.findall(r'"([^"]+)"', expected)
+    got = [l.split(" done,")[0] for l in _progress_lines(ctx)]
+    assert len(got) == n and got == want
