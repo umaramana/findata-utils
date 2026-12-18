@@ -57,7 +57,7 @@ def _status_badge(status: str) -> str:
         "OK": "badge-ok", "MATCH": "badge-ok", "EXTRACTED": "badge-ok",
         "REVIEW": "badge-warn", "REDUCED CONFIDENCE": "badge-warn",
         "FAIL": "badge-bad", "FLAG": "badge-bad", "NO DRAKE LINE": "badge-warn",
-        "PARTIAL": "badge-bad",
+        "PARTIAL": "badge-bad", "INCOMPLETE": "badge-incomplete",
     }.get(status, "badge-warn")
     return f'<span class="badge {cls}">{_esc(status)}</span>'
 
@@ -135,6 +135,8 @@ def _render_comparison(comparisons_by_mode: dict) -> str:
             contrib = "<br>".join(
                 f"{_esc(f)}: {_esc(fn)} = {_money(v)}" for f, fn, v in row.contributions
             ) or "<em>no contributing fields</em>"
+            if getattr(row, "note", ""):  # INCOMPLETE: skipped documents by number and reason, never by file name
+                contrib = f"<strong>{_esc(row.note)}</strong><br>{contrib}"
             trs.append(
                 f"<tr><td>{_esc(row.label)}</td><td>{_money(row.source_total)}</td>"
                 f"<td>{_money(row.drake_line)}</td>"
@@ -226,6 +228,7 @@ th { background: #f0f0f2; font-weight: 600; }
 .badge-ok { background: #1a8a4a; }
 .badge-bad { background: #c62828; }
 .badge-warn { background: #b8860b; }
+.badge-incomplete { background: #5c6bc0; }
 """
 
 

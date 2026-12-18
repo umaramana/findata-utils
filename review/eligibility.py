@@ -58,3 +58,9 @@ def classify(path: Path) -> str | None:
         if pattern.search(text):
             return reason
     return None
+
+
+def screen(paths) -> list:
+    """[(path, reason|None)] for every document, in the order given - the one gate both run.py and
+    check4_run.py call, once per run, with all their documents."""
+    return [(path, classify(path)) for path in paths]

@@ -5,6 +5,7 @@ label-line fallback second, so rows holding two boxes (2a/2b, 3a/3b) come out
 right. A line that drake.py cannot read reports "NO DRAKE LINE" here; a line
 printed blank on the return compares as 0.
 """
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -59,6 +60,11 @@ _CATEGORY_ALIASES = {
 
 TOLERANCE = 1.00
 
+# Which 1040 lines each kind of skipped document can feed: a data file, not code (Contract compare/01).
+LINE_MAP_PATH = Path(__file__).with_name("line_map.json")
+_LINE_IDS = {"wages": "1a", "federal_withholding_w2": "25a", "tax_exempt_interest": "2a",
+             "taxable_interest": "2b", "ordinary_dividends": "3b"}
+
 
 def extract_drake_lines(drake_path: Path) -> dict:
     """{category: amount|None} read from the Drake return by drake.py."""
@@ -103,22 +109,42 @@ class ComparisonRow:
     source_total: float
     drake_line: float | None
     diff: float | None
-    status: str  # "MATCH" | "FLAG" | "NO DRAKE LINE"
+    status: str  # "MATCH" | "FLAG" | "NO DRAKE LINE" | "INCOMPLETE"
     contributions: list = field(default_factory=list)
+    skipped: list = field(default_factory=list)  # [("document N", reason)] - never a file name
+    note: str = ""  # the INCOMPLETE text shown on the row
 
 
-def compare(extractions: list, drake_path: Path) -> list[ComparisonRow]:
+def _lines_fed(skip: dict, feeds: dict) -> set:
+    """Line ids a skipped document can feed: by its form if given, else by the key its reason starts with;
+    a skip that matches no key feeds every line (never let an unknown skip pass as complete)."""
+    key = skip.get("form")
+    if key not in feeds:
+        key = next((k for k in feeds if skip.get("reason", "").startswith(k)), None)
+    return set(feeds[key]) if key else set(_LINE_IDS.values())
+
+
+def compare(extractions: list, drake_path: Path, skipped: list | None = None) -> list[ComparisonRow]:
+    """skipped = [{"source_file", "reason", optional "form"}] - documents not extracted, in the order given.
+    A line one of them can feed is INCOMPLETE (named "document N" with the reason), never MATCH or FLAG."""
     drake_lines = extract_drake_lines(drake_path)
     sums, contributions = sum_by_category(extractions)
+    feeds = json.loads(Path(LINE_MAP_PATH).read_text(encoding="utf-8"))["feeds"] if skipped else {}
+    labelled = [(f"document {n}", s["reason"], _lines_fed(s, feeds)) for n, s in enumerate(skipped or [], 1)]
     rows = []
     for category, label in CATEGORY_LABELS.items():
         total = round(sums.get(category, 0.0), 2)
         drake_val = drake_lines.get(category)
         contribs = contributions.get(category, [])
+        diff = None if drake_val is None else round(total - drake_val, 2)
         if drake_val is None:
-            rows.append(ComparisonRow(category, label, total, None, None, "NO DRAKE LINE", contribs))
-            continue
-        diff = round(total - drake_val, 2)
-        status = "MATCH" if abs(diff) <= TOLERANCE else "FLAG"
-        rows.append(ComparisonRow(category, label, total, drake_val, diff, status, contribs))
+            status = "NO DRAKE LINE"
+        else:
+            status = "MATCH" if abs(diff) <= TOLERANCE else "FLAG"
+        row_skips = [(doc, reason) for doc, reason, lines in labelled if _LINE_IDS[category] in lines]
+        note = ""
+        if row_skips:
+            status = "INCOMPLETE"
+            note = "INCOMPLETE - " + "; ".join(f"{doc} skipped: {reason}" for doc, reason in row_skips)
+        rows.append(ComparisonRow(category, label, total, drake_val, diff, status, contribs, row_skips, note))
     return rows

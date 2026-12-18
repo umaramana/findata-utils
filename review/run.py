@@ -75,6 +75,7 @@ def main():
     import extract
     import compare
     import report
+    import eligibility
 
     args = _parse_args()
     api_model = args.api_model or extract.DEFAULT_API_MODEL
@@ -90,6 +91,14 @@ def main():
     source_pdfs = sorted(p for p in docs_dir.iterdir() if p.suffix.lower() == ".pdf")
     if not source_pdfs:
         sys.exit(f"No PDFs found in {docs_dir}")
+
+    # Same eligibility gate as check4_run.py: a skipped document is never
+    # extracted, and every 1040 line it feeds is INCOMPLETE, never FLAG.
+    screen_results = eligibility.screen(source_pdfs)
+    skipped = [{"source_file": p.name, "reason": r} for p, r in screen_results if r]
+    eligible_pdfs = [p for p, r in screen_results if not r]
+    if skipped:
+        print(f"Eligibility: {len(skipped)} of {len(source_pdfs)} document(s) skipped (not extracted)")
 
     out_dir = Path(args.output).resolve() if args.output else (
         Path(__file__).resolve().parent / "review_runs" / time.strftime("%Y%m%d_%H%M%S")
@@ -111,6 +120,10 @@ def main():
     extractions_by_mode = {}
     unread = []
     local_model = None
+    for mode in modes:
+        for s in skipped:
+            unread.append({"source_file": s["source_file"], "mode": mode, "step": "eligibility gate",
+                           "reason": f"ineligible: {s['reason']}"})
 
     if "api" in modes:
         print(f"Step 1: extracting via Claude API ({api_model})")
@@ -118,7 +131,7 @@ def main():
 
         client = anthropic.Anthropic(api_key=args.api_key) if args.api_key else anthropic.Anthropic()
         results, auth_failed = [], False
-        for pdf in source_pdfs:
+        for pdf in eligible_pdfs:
             redaction = redaction_by_file.get(pdf.name)
             if auth_failed:
                 unread.append({"source_file": pdf.name, "mode": "api", "step": "extraction",
@@ -161,10 +174,10 @@ def main():
             print(f"  using local model: {local_model}")
         except RuntimeError as e:
             print(f"  {e}")
-            for pdf in source_pdfs:
+            for pdf in eligible_pdfs:
                 unread.append({"source_file": pdf.name, "mode": "local", "step": "model resolution", "reason": str(e)})
         if local_model:
-            for pdf in source_pdfs:
+            for pdf in eligible_pdfs:
                 form_hint = extract.guess_form_type(pdf.name)
                 try:
                     result = extract.extract_local(pdf, ollama_url=ollama_url, model=local_model, form_hint=form_hint)
@@ -185,8 +198,8 @@ def main():
 
     print("Step 2: comparing to Drake return")
     comparisons_by_mode = {
-        mode: compare.compare(results, drake_path)
-        for mode, results in extractions_by_mode.items() if results
+        mode: compare.compare(results, drake_path, skipped=skipped)
+        for mode, results in extractions_by_mode.items() if results or skipped
     }
 
     ab_rows = None

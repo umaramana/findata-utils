@@ -104,8 +104,8 @@ def main():
 
     print(f"\nEligibility (SPEC.md §5.2, document-level): {len(files)} source file(s)")
     ineligible = []
-    for label, path in files:
-        reason = eligibility.classify(path)
+    screened = eligibility.screen([path for _, path in files])
+    for (label, path), (_, reason) in zip(files, screened):
         if reason:
             ineligible.append((label, path, reason))
             print(f"  {label}: SKIPPED - ineligible ({reason})")
@@ -163,7 +163,8 @@ def main():
         (out / "errors.log").write_text("\n".join(errlog), encoding="utf-8")
 
     print("\nComparison to the Drake return (source totals vs return; $1 tolerance)")
-    rows = compare.compare(results, drake_path)
+    skipped = [{"source_file": path.name, "reason": reason} for _, path, reason in ineligible]
+    rows = compare.compare(results, drake_path, skipped=skipped)
     for row in rows:
         line = f"  {row.category:<24} {row.status:<14} docs_contributing={len({c[0] for c in row.contributions})}"
         if row.diff is not None and row.status == "FLAG":
