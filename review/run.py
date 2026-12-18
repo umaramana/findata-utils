@@ -87,7 +87,8 @@ def _not_extracted(unread: list, mode: str) -> list:
 def _extract_split(pdf, groups, ollama_url, model, json_dir):
     """Item 2b (run Contract 04), local mode only: each EIN's pages go to their own temporary PDF and
     are extracted with the unchanged extractor (it dedups copy pages within each). Returns
-    (results, failure, state). Results are labelled "<file> (employer k of n)", no EIN. If any group
+    (results, failure, state, others). others = 1-based numbers of the file's pages in no EIN group
+    (not W-2 pages): they are not read, and run.py lists them and makes every line INCOMPLETE. Results are labelled "<file> (employer k of n)", no EIN. If any group
     fails, is UNREAD, or has a rejected or not-returned summed box, failure is one skipped entry for
     the whole file and results is empty: nothing from the file is summed (decision 5)."""
     import tempfile
@@ -122,15 +123,19 @@ def _extract_split(pdf, groups, ollama_url, model, json_dir):
                 break
             result.source_file = f"{pdf.name} ({label})"
             results.append(result)
+        grouped = {p for pages in groups for p in pages}
+        others = [p + 1 for p in range(src.page_count) if p not in grouped]
+    if others and "read" in states:
+        states.append("partial")
     for state in ("failed", "UNREAD", "partial", "read"):
         if state in states:
             break
     if failure:
         return [], {"source_file": pdf.name, "status": failure[0], "reason": failure[1],
-                    "form": "W-2", "step": "W-2 split"}, state
+                    "form": "W-2", "step": "W-2 split"}, state, others
     for result in results:
         _write_extraction_json(json_dir, result)
-    return results, None, state
+    return results, None, state, others
 
 
 def _progress_state(result):
@@ -286,13 +291,19 @@ def main():
             started, state = time.monotonic(), "failed"
             if pdf.name in splits:
                 if local_model:
-                    split_results, failure, state = _extract_split(pdf, splits[pdf.name], ollama_url,
+                    split_results, failure, state, others = _extract_split(pdf, splits[pdf.name], ollama_url,
                                                                    local_model, extractions_dir / "local")
                     results += split_results
                     if failure:
                         local_skipped.append(failure)
                         unread.append({"source_file": pdf.name, "mode": "local", "step": "W-2 split",
                                        "reason": f"{failure['status']}: {failure['reason']}"})
+                    for p in others:
+                        # no form: a page outside every EIN group could feed any line (all five INCOMPLETE)
+                        local_skipped.append({"source_file": pdf.name, "status": "UNREAD",
+                                              "reason": f"page {p} not read: not a W-2 page in a split file"})
+                        unread.append({"source_file": pdf.name, "mode": "local", "step": "page read",
+                                       "reason": f"UNREAD page {p}: not a W-2 page, not read in a split file"})
                     print(f"  SPLIT    {pdf.name}: {len(splits[pdf.name])} employer(s), "
                           f"{'not summed' if failure else 'summed'}")
                 _progress(i, len(source_pdfs), time.monotonic() - started, state)

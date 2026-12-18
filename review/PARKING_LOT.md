@@ -256,7 +256,7 @@ Validated on ONE real return (TY2025, 2 pages, 48/48 lines, 13/13 identities). U
 ## W-2 split limits (check 4 v0.1 item 2b, 18 Dec 2026)
 
 - The state-row reading ("15 State XX ... amount") depends on the layout. A W-2 whose state row is laid out differently reads as having no state row, so per-state copies of one EIN would look like true copies.
-- Pages in a split file that are not W-2 pages join no EIN group and are not read.
+- Pages in a split file that are not W-2 pages join no EIN group and are not read; they are listed as UNREAD pages and make all five lines INCOMPLETE (form type unknown). Reading them is parked.
 - The split runs in local mode only. In API mode a file with two EINs stays "multiple documents in one file - not handled" (INCOMPLETE).
 
 ## Docs

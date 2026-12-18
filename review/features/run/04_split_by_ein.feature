@@ -1,5 +1,5 @@
 # APPROVED (18 Dec 2026) - BUILT. Item 2b of check 4 v0.1. The 5 scenarios in the brief, plus
-# "One employer's extraction fails" (added by the user, 18 Dec 2026).
+# "One employer's extraction fails" and "A page that is not a W-2 in a split file" (both added by the user, 18 Dec 2026).
 # Stop rule (user, 18 Dec 2026): if 2b needs a change to extract.py, stop and report; v0.1 ships with 2a only.
 # Split mode is local only; in API mode a file with different EINs stays not handled (see 03).
 # Each split result is labelled "<file> (employer k of n)" in the report; no EIN is shown.
@@ -87,3 +87,15 @@ Feature: A file with W-2s from different employers is split by EIN
     Then the wages row is "INCOMPLETE - document 1 failed: employer 2 of 2: extraction error"
     And the federal withholding row is "INCOMPLETE - document 1 failed: employer 2 of 2: extraction error"
     And nothing from "acme_w2.pdf" is summed
+
+  @new
+  Scenario: A page that is not a W-2 in a split file is listed and makes every line INCOMPLETE
+    # why: the split reads only W-2 pages; the other page could feed any line (user, 18 Dec 2026)
+    Given the document "acme_w2.pdf" with W-2 pages:
+      | EIN        | box 1    |
+      | 12-3456789 | 75000.00 |
+      | 98-7654321 | 40000.00 |
+    And "acme_w2.pdf" also has a page that is not a W-2
+    When run.py runs with --mode local
+    Then the report lists "acme_w2.pdf" as "UNREAD page 3: not a W-2 page, not read in a split file"
+    And every line row is "INCOMPLETE - document 1 UNREAD: page 3 not read: not a W-2 page in a split file"

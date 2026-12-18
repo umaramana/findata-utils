@@ -208,6 +208,7 @@ def document_w2_table(ctx, name, datatable):
         spec.append(lines)
     _pages_pdf(ctx['docs'] / name, spec)
     ctx['split'] = True
+    ctx['split_spec'] = spec
 
 
 @given(parsers.parse('the extraction of the pages for EIN "{ein}" fails'))
@@ -450,3 +451,22 @@ def no_temp_pdf(ctx):
 def nothing_summed(ctx, name):
     for row in ctx['rows']:
         assert not any(src.startswith(name) for src, _f, _v in row.contributions)
+
+
+@given(parsers.parse('"{name}" also has a page that is not a W-2'))
+def add_other_page(ctx, name):
+    ctx['split_spec'].append(["Form 1099-INT Interest Income", "Payer's name KLMN Synthetic Bank"])
+    _pages_pdf(ctx['docs'] / name, ctx['split_spec'])
+
+
+@then(parsers.parse('the report lists "{name}" as "{reason}"'))
+def report_lists(ctx, name, reason):
+    html = (ctx['out'] / "review_report.html").read_text(encoding="utf-8")
+    assert f"<td>{name}</td><td>local</td><td>page read</td><td>{reason}</td>" in html
+
+
+@then(parsers.parse('every line row is "{text}"'))
+def every_row_is(ctx, text):
+    five = ("wages", "federal_withholding_w2", "tax_exempt_interest", "taxable_interest", "ordinary_dividends")
+    notes = {r.category: r.note for r in ctx['rows']}
+    assert all(notes.get(c) == text for c in five), notes
