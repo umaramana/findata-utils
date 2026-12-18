@@ -245,6 +245,14 @@ Validated on ONE real return (TY2025, 2 pages, 48/48 lines, 13/13 identities). U
 | 3 | **Harness mutmut gaps** | 181 survivors on harness.py (16 Nov): RUN n FAILED line, k/n runs succeeded, no-successful-runs line and verdict, free-text exclusion, comma/$ numbers vs truth, field missing from one run. | `diag_output/mutmut_harness_survivors_16nov.txt` |
 | 4 | **INCOMPLETE fix (option A)** | A document the eligibility gate skips is invisible to compare(), so the lines it feeds come out as false FLAGs. User answers given 16 Nov (NO DRAKE LINE wins but names the skipped doc; test every skippable type has a map entry + runtime error; run.py gates before redaction; skipped listed separately from UNREAD). | Draft `features/compare/01_incomplete_lines.feature`; SPEC-revision-extraction.md 16 Nov |
 
+## W-2 guard limits (check 4 v0.1 item 2a, 18 Dec 2026, agreed with user)
+
+| # | Limit | Effect |
+|---|---|---|
+| 1 | EIN and box 1 are read from the page text by label (`w2_guard.py`), so it depends on the layout: a value printed far from its label, or in another reading order, is read as missing | That file goes INCOMPLETE ("not handled") instead of being extracted |
+| 2 | Instruction pages may also carry the "Employer identification number" label (and "W-2") | Such a page counts as a W-2 page with no EIN, so the file goes INCOMPLETE |
+| 3 | A masked EIN (e.g. XX-XXX1234) on a real W-2 is never read as an EIN | That W-2 file always goes INCOMPLETE when it has more than one W-2 page |
+
 ## Docs
 
 - `ARCHITECTURE.md` §2/§7 still lists checks 2a/3, dropped as out of scope (user's file, not edited).

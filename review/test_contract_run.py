@@ -23,6 +23,7 @@ import redact
 
 scenarios('features/run/01_local_no_redaction.feature')
 scenarios('features/run/02_progress.feature')
+scenarios('features/run/03_several_w2_guard.feature')
 
 _PROGRESS = re.compile(r"^doc \d+/\d+ done, ")
 _TIME = re.compile(r"(?<=done, )[^,]+(?=, )")
@@ -35,6 +36,36 @@ def _pdf(path, lines):
         page.insert_text((72, 100 + i * 20), line, fontsize=11)
     doc.save(path)
     doc.close()
+
+
+_COPIES = ["Copy B", "Copy C", "Copy 2", "Copy D"]
+_LINE = {"wages": "wages", "federal withholding": "federal_withholding_w2",
+         "taxable interest": "taxable_interest"}
+
+
+def _w2_page(ein, box1, designator):
+    """Lines of one synthetic W-2 page; None leaves the EIN or box 1 off the page."""
+    return ["Form W-2 Wage and Tax Statement", f"b Employer identification number {ein or ''}".rstrip(),
+            "c Employer's name ACME Synthetic Co",
+            f"1 Wages, tips, other compensation {box1 or ''}".rstrip(), designator]
+
+
+def _pages_pdf(path, pages):
+    """pages: list of line lists; None = a page with no text layer (a drawn box only)."""
+    doc = fitz.open()
+    for lines in pages:
+        page = doc.new_page()
+        if lines is None:
+            page.draw_rect(fitz.Rect(72, 72, 300, 200), color=(0, 0, 0), fill=(0.5, 0.5, 0.5))
+            continue
+        for i, line in enumerate(lines):
+            page.insert_text((72, 100 + i * 20), line, fontsize=11)
+    doc.save(path)
+    doc.close()
+
+
+def _two_w2s(path):
+    _pages_pdf(path, [_w2_page("12-3456789", "75000.00", "Copy B"), _w2_page("98-7654321", "40000.00", "Copy B")])
 
 
 def _result(name, mode, kind="extracted", fields=None):
@@ -65,9 +96,10 @@ def _answer(ctx, name, mode):
 def ctx(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     c = {'tmp': tmp_path, 'docs': tmp_path / "docs", 'out': tmp_path / "out", 'calls': [],
-         'stdout': "", 'stderr': "", 'exit': None, 'behaviour': {}, 'fields': {}, 'gate_skips': set()}
+         'stdout': "", 'stderr': "", 'exit': None, 'behaviour': {}, 'fields': {}, 'gate_skips': set(),
+         'drake': {}, 'rows': None}
     c['docs'].mkdir()
-    monkeypatch.setattr(compare, 'extract_drake_lines', lambda _path: {})
+    monkeypatch.setattr(compare, 'extract_drake_lines', lambda _path: dict(c['drake']))
     return c
 
 
@@ -100,10 +132,10 @@ _OUTCOME = {
 @given(parsers.re(r'the extraction (?P<outcome>(?!of ").+)$'))
 def the_extraction(ctx, outcome):
     kind = _OUTCOME[outcome]
-    if kind == "guard":
-        pytest.skip("the W-2 guard is item 2a, not built yet - this row is wired when 2a is built")
     for name in ctx['names']:
-        if kind == "gate":
+        if kind == "guard":
+            _two_w2s(ctx['docs'] / name)
+        elif kind == "gate":
             ctx['gate_skips'].add(name)
         else:
             ctx['behaviour'][name] = kind
@@ -117,6 +149,46 @@ def extraction_returns(ctx, name, field, amount):
 @given(parsers.parse('"{name}" is skipped by the eligibility gate'))
 def gate_skips(ctx, name):
     ctx['gate_skips'].add(name)
+
+
+@given(parsers.parse('the return has wages {wages:d} and federal withholding {fed:d}'))
+def return_wages(ctx, wages, fed):
+    ctx['drake'].update(wages=float(wages), federal_withholding_w2=float(fed))
+
+
+@given(parsers.parse('the return has taxable interest {amount:d}'))
+def return_interest(ctx, amount):
+    ctx['drake']['taxable_interest'] = float(amount)
+
+
+@given(parsers.parse('the document "{name}" with W-2 pages "{pages}"'))
+def document_w2_pages(ctx, name, pages):
+    spec = []
+    for k, part in enumerate(pages.split(" / ")):
+        ein, box1 = part.split(" ", 1)
+        spec.append(_w2_page(None if ein == "(no" else ein,
+                             None if "(no box 1)" in part else part.split()[-1], _COPIES[k]))
+    _pages_pdf(ctx['docs'] / name, spec)
+
+
+@given(parsers.parse('the document "{name}" with pages "{pages}"'))
+def document_pages(ctx, name, pages):
+    spec = []
+    for part in pages.split(" / "):
+        if part == "(image)":
+            spec.append(None)
+        elif part.startswith("W-2 "):
+            _, ein, box1, designator = part.split(" ", 3)
+            spec.append(_w2_page(ein, box1, designator))
+        else:
+            spec.append([part])
+    _pages_pdf(ctx['docs'] / name, spec)
+
+
+@given(parsers.parse('the document "{name}" whose extraction gives taxable interest {amount:d}'))
+def document_interest(ctx, name, amount):
+    _pages_pdf(ctx['docs'] / name, [["Form 1099-INT Interest Income", "Copy B"]])
+    ctx['fields'][name] = {"box_1_interest_income": float(amount)}
 
 
 # ── When ─────────────────────────────────────────────────────────────────────────
@@ -153,6 +225,12 @@ def _run(ctx, monkeypatch, capsys, mode, names_ssns=True):
     if names_ssns:
         argv += ["--names", "Acme Person", "--ssns", "000-00-0000"]
     monkeypatch.setattr(sys, 'argv', argv)
+    real_compare = compare.compare
+
+    def spy_compare(*a, **k):
+        ctx['rows'] = real_compare(*a, **k)
+        return ctx['rows']
+    monkeypatch.setattr(compare, 'compare', spy_compare)
     try:
         run.main()
     except SystemExit as e:
@@ -248,3 +326,36 @@ def stderr_n_lines(ctx, n, expected):
     want = re.findall(r'"([^"]+)"', expected)
     got = [l.split(" done,")[0] for l in _progress_lines(ctx)]
     assert len(got) == n and got == want
+
+
+def _local_calls(ctx, name):
+    return [c for c in ctx['calls'] if c[0] == "local" and c[1].name == name]
+
+
+@then(parsers.re(r'the file is (?P<outcome>.+)$'))
+def the_file_is(ctx, outcome):
+    pdfs = sorted(ctx['docs'].glob("*.pdf"))
+    name = pdfs[0].name
+    if outcome == "not handled":
+        assert _local_calls(ctx, name) == []
+        assert "doc 1/1 done, <time>, skipped" in [_TIME.sub("<time>", l) for l in _progress_lines(ctx)]
+        return
+    m = re.fullmatch(r'extracted once, (nothing dropped|pages? ([\d and]+) dropped as (?:a )?cop(?:y|ies))', outcome)
+    assert m, outcome
+    want = [] if m.group(1) == "nothing dropped" else [int(n) - 1 for n in re.findall(r'\d+', m.group(2))]
+    calls = _local_calls(ctx, name)
+    assert len(calls) == 1 and calls[0][1] == ctx['docs'] / name
+    tokens = extract.extract_page_tokens(calls[0][1])
+    routes = [extract._page_route(t) for t in tokens]
+    assert extract._drop_copy_pages(tokens, routes, [None] * len(tokens))[3] == want
+
+
+@then(parsers.parse('extract_local is not called for "{name}"'))
+def local_not_called(ctx, name):
+    assert _local_calls(ctx, name) == []
+
+
+@then(parsers.parse('the {line} row is "{text}"'))
+def row_is(ctx, line, text):
+    row = next(r for r in ctx['rows'] if r.category == _LINE[line])
+    assert (row.note if text.startswith("INCOMPLETE") else row.status) == text

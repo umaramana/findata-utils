@@ -71,11 +71,11 @@ def _parse_args():
 def _not_extracted(unread: list, mode: str) -> list:
     """Documents this mode could not extract at all, as compare's skipped entries (Contract compare/02):
     a file that cannot be opened is UNREAD, any other whole-document error is failed. The reason is fixed
-    text, never the exception (it may name the file or a value). Gate skips and single unread pages are not here."""
+    text, never the exception (it may name the file or a value). Gate and W-2 guard skips and single unread pages are not here."""
     import extract
     out, seen = [], set()
     for u in unread:
-        if u["mode"] != mode or u["step"] in ("eligibility gate", "page read") or u["source_file"] in seen:
+        if u["mode"] != mode or u["step"] in ("eligibility gate", "W-2 guard", "page read") or u["source_file"] in seen:
             continue
         seen.add(u["source_file"])
         status, reason = ("UNREAD", "file cannot be opened") if u["step"] == "file open" else ("failed", "extraction error")
@@ -104,6 +104,7 @@ def main():
     import compare
     import report
     import eligibility
+    import w2_guard
 
     args = _parse_args()
     api_model = args.api_model or extract.DEFAULT_API_MODEL
@@ -125,9 +126,14 @@ def main():
     screen_results = eligibility.screen(source_pdfs)
     skipped = [{"source_file": p.name, "reason": r} for p, r in screen_results if r]
     eligible_pdfs = [p for p, r in screen_results if not r]
-    skipped_names = {s["source_file"] for s in skipped}
     if skipped:
         print(f"Eligibility: {len(skipped)} of {len(source_pdfs)} document(s) skipped (not extracted)")
+    # W-2 guard (item 2a): reads the ORIGINAL file here, in every mode, before copy-page dedup.
+    # A file whose W-2 pages are not all copies of one W-2 is not extracted; it feeds the W-2 lines.
+    guarded = [(p, w2_guard.check(p)) for p in eligible_pdfs]
+    skipped += [{"source_file": p.name, "reason": r, "form": "W-2", "step": "W-2 guard"} for p, r in guarded if r]
+    eligible_pdfs = [p for p, r in guarded if not r]
+    skipped_names = {s["source_file"] for s in skipped}
 
     out_dir = Path(args.output).resolve() if args.output else (
         Path(__file__).resolve().parent / "review_runs" / time.strftime("%Y%m%d_%H%M%S")
@@ -155,8 +161,12 @@ def main():
     local_model = None
     for mode in modes:
         for s in skipped:
-            unread.append({"source_file": s["source_file"], "mode": mode, "step": "eligibility gate",
-                           "reason": f"ineligible: {s['reason']}"})
+            if s.get("step") == "W-2 guard":
+                unread.append({"source_file": s["source_file"], "mode": mode, "step": "W-2 guard",
+                               "reason": s["reason"]})
+            else:
+                unread.append({"source_file": s["source_file"], "mode": mode, "step": "eligibility gate",
+                               "reason": f"ineligible: {s['reason']}"})
 
     if "api" in modes:
         print(f"Step 1: extracting via Claude API ({api_model})")

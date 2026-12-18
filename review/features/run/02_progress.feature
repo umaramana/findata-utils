@@ -1,4 +1,4 @@
-# APPROVED (18 Dec 2026) - BUILT. Item 4 of check 4 v0.1. The "W-2 guard" row is wired in item 2a.
+# APPROVED (18 Dec 2026) - BUILT. Item 4 of check 4 v0.1. The "W-2 guard" row is wired (item 2a).
 # Marks: @new = new obligation, red until built
 # run.py is called with synthetic text PDFs; extract_local is a fake whose answer each scenario
 # gives. Names are invented (ACME, KLMN).
