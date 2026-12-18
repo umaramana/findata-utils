@@ -69,6 +69,22 @@ def plan(pdf_path: Path):
     return [[i for i, _b, _s in rows] for rows in groups.values()]
 
 
+_INSTRUCTION_WORDING = re.compile(r"notice to employee|instructions for employee", re.I)
+_ANY_EIN = re.compile(r"\b\d{2}-\d{7}\b")
+_ANY_AMOUNT = re.compile(r"\d\.\d{2}\b")
+_OTHER_FORM = re.compile(r"\b(?:1099|1098|1095|5498|1042-S)|\bW-2G\b|\bK-1\b", re.I)
+
+
+def instruction_pages(pdf_path: Path, pages: list[int]) -> set[int]:
+    """Of the 0-based pages given (pages of a split file in no EIN group), those that are W-2
+    instructions (run Contract 04): "Notice to Employee" or "Instructions for Employee" wording,
+    no EIN, no amount with cents, and no other form named. The rest are UNREAD (could feed any line)."""
+    texts = _page_texts(Path(pdf_path))
+    return {p for p in pages
+            if _INSTRUCTION_WORDING.search(texts[p]) and not _ANY_EIN.search(texts[p])
+            and not _ANY_AMOUNT.search(texts[p]) and not _OTHER_FORM.search(texts[p])}
+
+
 def check(pdf_path: Path) -> str | None:
     """NOT_HANDLED when the file's W-2 pages are not all copies of one W-2, else None.
     A file that can be split by EIN is still NOT_HANDLED here; run.py splits it in local mode only."""

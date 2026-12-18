@@ -453,9 +453,17 @@ def nothing_summed(ctx, name):
         assert not any(src.startswith(name) for src, _f, _v in row.contributions)
 
 
-@given(parsers.parse('"{name}" also has a page that is not a W-2'))
+@given(parsers.parse('"{name}" also has a Form 1099-INT page'))
 def add_other_page(ctx, name):
     ctx['split_spec'].append(["Form 1099-INT Interest Income", "Payer's name KLMN Synthetic Bank"])
+    _pages_pdf(ctx['docs'] / name, ctx['split_spec'])
+
+
+@given(parsers.parse('"{name}" also has a W-2 instructions page'))
+def add_instructions_page(ctx, name):
+    ctx['split_spec'].append(["Notice to Employee", "Do you have to file? Refer to the Form 1040 instructions.",
+                              "Instructions for Employee (continued from back of Copy C)",
+                              "Box 1. Enter this amount on the wages line of your tax return. Form W-2"])
     _pages_pdf(ctx['docs'] / name, ctx['split_spec'])
 
 

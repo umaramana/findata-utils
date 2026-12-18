@@ -1,5 +1,9 @@
 # APPROVED (18 Dec 2026) - BUILT. Item 2b of check 4 v0.1. The 5 scenarios in the brief, plus
-# "One employer's extraction fails" and "A page that is not a W-2 in a split file" (both added by the user, 18 Dec 2026).
+# "One employer's extraction fails" and "A page that is not a W-2 in a split file" (both added by the user, 18 Dec 2026),
+# and "A W-2 instructions page in a split file" (added by the user, 18 Dec 2026).
+# A page in no EIN group is W-2 instructions when it has "Notice to Employee" or "Instructions for Employee",
+# no EIN, no amount with cents, and names no other form (1099, 1098, 1095, 5498, W-2G, K-1, 1042-S).
+# Anything else (another form named, or not classifiable) is UNREAD.
 # Stop rule (user, 18 Dec 2026): if 2b needs a change to extract.py, stop and report; v0.1 ships with 2a only.
 # Split mode is local only; in API mode a file with different EINs stays not handled (see 03).
 # Each split result is labelled "<file> (employer k of n)" in the report; no EIN is shown.
@@ -89,13 +93,27 @@ Feature: A file with W-2s from different employers is split by EIN
     And nothing from "acme_w2.pdf" is summed
 
   @new
-  Scenario: A page that is not a W-2 in a split file is listed and makes every line INCOMPLETE
+  Scenario: A page naming another form in a split file is listed and makes every line INCOMPLETE
     # why: the split reads only W-2 pages; the other page could feed any line (user, 18 Dec 2026)
     Given the document "acme_w2.pdf" with W-2 pages:
       | EIN        | box 1    |
       | 12-3456789 | 75000.00 |
       | 98-7654321 | 40000.00 |
-    And "acme_w2.pdf" also has a page that is not a W-2
+    And "acme_w2.pdf" also has a Form 1099-INT page
     When run.py runs with --mode local
     Then the report lists "acme_w2.pdf" as "UNREAD page 3: not a W-2 page, not read in a split file"
     And every line row is "INCOMPLETE - document 1 UNREAD: page 3 not read: not a W-2 page in a split file"
+
+  @new
+  Scenario: A W-2 instructions page in a split file is listed and does not make lines INCOMPLETE
+    # why: payroll W-2 PDFs carry "Notice to Employee" / "Instructions for Employee" pages; they feed
+    # no line, so treating them as unknown pages would make every payroll W-2 INCOMPLETE (user, 18 Dec 2026)
+    Given the document "acme_w2.pdf" with W-2 pages:
+      | EIN        | box 1    | box 2    | copy   |
+      | 12-3456789 | 75000.00 | 12000.00 | Copy B |
+      | 98-7654321 | 40000.00 | 6000.00  | Copy B |
+    And "acme_w2.pdf" also has a W-2 instructions page
+    When run.py runs with --mode local
+    Then the report lists "acme_w2.pdf" as "page 3: W-2 instructions, not read"
+    And the wages row is "MATCH" with 2 W-2s contributing
+    And the federal withholding row is "MATCH"
