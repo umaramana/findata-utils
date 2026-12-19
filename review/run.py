@@ -178,6 +178,7 @@ def main():
         sys.exit(f"--drake file not found: {drake_path}")
 
     source_pdfs = sorted(p for p in docs_dir.iterdir() if p.suffix.lower() == ".pdf")
+    numbers = {p.name: i for i, p in enumerate(source_pdfs, 1)}  # position in --docs, used everywhere (Contract 05)
     if not source_pdfs:
         sys.exit(f"No PDFs found in {docs_dir}")
 
@@ -299,6 +300,7 @@ def main():
                     split_results, failure, state, others, instructions = _extract_split(pdf, splits[pdf.name], ollama_url,
                                                                    local_model, extractions_dir / "local")
                     results += split_results
+                    numbers.update({r.source_file: i for r in split_results})  # each employer keeps the file's number
                     if failure:
                         local_skipped.append(failure)
                         unread.append({"source_file": pdf.name, "mode": "local", "step": "W-2 split",
@@ -348,7 +350,8 @@ def main():
         results, not_counted = extractions_by_mode.get(mode, []), _not_extracted(unread, mode)
         mode_skipped = local_skipped if mode == "local" else skipped
         if results or mode_skipped or not_counted:
-            comparisons_by_mode[mode] = compare.compare(results, drake_path, skipped=mode_skipped + not_counted)
+            comparisons_by_mode[mode] = compare.compare(results, drake_path, skipped=mode_skipped + not_counted,
+                                                        numbers=numbers)
 
     ab_rows = None
     if args.mode == "both":
@@ -367,7 +370,7 @@ def main():
     report.build_report(run_meta=run_meta, redaction_results=redaction_results,
                          extractions_by_mode=extractions_by_mode, unread=unread,
                          comparisons_by_mode=comparisons_by_mode, ab_rows=ab_rows,
-                         out_path=report_path)
+                         out_path=report_path, doc_numbers=numbers)
 
     print(f"\nDone. Report: {report_path}")
     if unread:

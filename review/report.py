@@ -68,7 +68,12 @@ def _money(v) -> str:
     return f"${v:,.2f}"
 
 
-def _render_redaction(redaction_results: list) -> str:
+def _num(name: str, numbers: dict | None) -> str:
+    """The "#" cell: the file's position in --docs (run Contract 05); blank if unknown."""
+    return f"<td>{(numbers or {}).get(name, '')}</td>"
+
+
+def _render_redaction(redaction_results: list, numbers: dict | None = None) -> str:
     rows = []
     for r in redaction_results:
         detail = r.error or (", ".join(f"{k}={v}" for k, v in r.counts.items()) or "no matches")
@@ -77,15 +82,15 @@ def _render_redaction(redaction_results: list) -> str:
         if r.leftovers:
             detail += f" | STILL PRESENT: {', '.join(r.leftovers)}"
         rows.append(
-            f"<tr><td>{_esc(r.source_file)}</td><td>{_status_badge(r.status)}</td>"
+            f"<tr>{_num(r.source_file, numbers)}<td>{_esc(r.source_file)}</td><td>{_status_badge(r.status)}</td>"
             f"<td>{_esc(detail)}</td></tr>"
         )
     return f"""
     <section>
       <h2>Step 0 - Redaction</h2>
       <table>
-        <thead><tr><th>File</th><th>Status</th><th>Detail</th></tr></thead>
-        <tbody>{''.join(rows) or '<tr><td colspan="3">No documents</td></tr>'}</tbody>
+        <thead><tr><th>#</th><th>File</th><th>Status</th><th>Detail</th></tr></thead>
+        <tbody>{''.join(rows) or '<tr><td colspan="4">No documents</td></tr>'}</tbody>
       </table>
     </section>"""
 
@@ -97,7 +102,7 @@ _CONFIDENCE_TAG = {
 }
 
 
-def _render_extraction(extractions_by_mode: dict) -> str:
+def _render_extraction(extractions_by_mode: dict, numbers: dict | None = None) -> str:
     blocks = []
     for mode, results in extractions_by_mode.items():
         rows = []
@@ -110,15 +115,15 @@ def _render_extraction(extractions_by_mode: dict) -> str:
             if ex.missing_required:
                 fields_html += f"<br><strong>missing required:</strong> {_esc(', '.join(ex.missing_required))}"
             rows.append(
-                f"<tr><td>{_esc(ex.source_file)}</td><td>{_esc(ex.form_type)}</td>"
+                f"<tr>{_num(ex.source_file, numbers)}<td>{_esc(ex.source_file)}</td><td>{_esc(ex.form_type)}</td>"
                 f"<td>{_status_badge(ex.status.upper())}</td>"
                 f"<td>{fields_html}</td><td>{ex.extraction_time_ms} ms</td></tr>"
             )
         blocks.append(f"""
       <h3>Path {'A (Claude API)' if mode == 'api' else 'B (Local)'}</h3>
       <table>
-        <thead><tr><th>File</th><th>Form type</th><th>Status</th><th>Fields</th><th>Time</th></tr></thead>
-        <tbody>{''.join(rows) or '<tr><td colspan="5">No documents extracted</td></tr>'}</tbody>
+        <thead><tr><th>#</th><th>File</th><th>Form type</th><th>Status</th><th>Fields</th><th>Time</th></tr></thead>
+        <tbody>{''.join(rows) or '<tr><td colspan="6">No documents extracted</td></tr>'}</tbody>
       </table>""")
     return f"""
     <section>
@@ -157,7 +162,7 @@ def _render_comparison(comparisons_by_mode: dict) -> str:
     </section>"""
 
 
-def _render_ab_summary(ab_rows: list) -> str:
+def _render_ab_summary(ab_rows: list, numbers: dict | None = None) -> str:
     if not ab_rows:
         return ""
     trs = []
@@ -173,7 +178,7 @@ def _render_ab_summary(ab_rows: list) -> str:
         api_time = f"{row['api_time_ms']} ms" if row["api_time_ms"] is not None else "-"
         local_time = f"{row['local_time_ms']} ms" if row["local_time_ms"] is not None else "-"
         trs.append(
-            f"<tr><td>{_esc(row['source_file'])}</td>"
+            f"<tr>{_num(row['source_file'], numbers)}<td>{_esc(row['source_file'])}</td>"
             f"<td>{'yes' if row['api_read'] else 'UNREAD'}</td>"
             f"<td>{'yes' if row['local_read'] else 'UNREAD'}</td>"
             f"<td>{agree_cell}</td><td>{api_time}</td><td>{local_time}</td>"
@@ -183,18 +188,18 @@ def _render_ab_summary(ab_rows: list) -> str:
     <section>
       <h2>Step 3 - A/B summary</h2>
       <table>
-        <thead><tr><th>File</th><th>API read?</th><th>Local read?</th><th>Agree?</th>
+        <thead><tr><th>#</th><th>File</th><th>API read?</th><th>Local read?</th><th>Agree?</th>
         <th>API time</th><th>Local time</th><th>Differences</th></tr></thead>
         <tbody>{''.join(trs)}</tbody>
       </table>
     </section>"""
 
 
-def _render_unread(unread: list) -> str:
+def _render_unread(unread: list, numbers: dict | None = None) -> str:
     if not unread:
         return ""
     rows = "".join(
-        f"<tr><td>{_esc(u['source_file'])}</td><td>{_esc(u['mode'])}</td>"
+        f"<tr>{_num(u['source_file'], numbers)}<td>{_esc(u['source_file'])}</td><td>{_esc(u['mode'])}</td>"
         f"<td>{_esc(u.get('step', ''))}</td><td>{_esc(u['reason'])}</td></tr>"
         for u in unread
     )
@@ -202,7 +207,7 @@ def _render_unread(unread: list) -> str:
     <section>
       <h2>Unread documents</h2>
       <table>
-        <thead><tr><th>File</th><th>Mode</th><th>Step</th><th>Reason</th></tr></thead>
+        <thead><tr><th>#</th><th>File</th><th>Mode</th><th>Step</th><th>Reason</th></tr></thead>
         <tbody>{rows}</tbody>
       </table>
     </section>"""
@@ -234,18 +239,18 @@ th { background: #f0f0f2; font-weight: 600; }
 
 def build_report(*, run_meta: dict, redaction_results: list, extractions_by_mode: dict,
                   unread: list, comparisons_by_mode: dict, ab_rows: list | None,
-                  out_path: Path) -> Path:
+                  out_path: Path, doc_numbers: dict | None = None) -> Path:
     meta_html = "".join(f"<div><strong>{_esc(k)}:</strong> {_esc(v)}</div>" for k, v in run_meta.items())
     body = f"""<title>Tax Review Report</title>
 <style>{_CSS}</style>
 <div class="wrap">
   <h1>Tax Document Review Report</h1>
   <div class="meta">{meta_html}</div>
-  {_render_redaction(redaction_results)}
-  {_render_extraction(extractions_by_mode)}
+  {_render_redaction(redaction_results, doc_numbers)}
+  {_render_extraction(extractions_by_mode, doc_numbers)}
   {_render_comparison(comparisons_by_mode)}
-  {_render_ab_summary(ab_rows or [])}
-  {_render_unread(unread)}
+  {_render_ab_summary(ab_rows or [], doc_numbers)}
+  {_render_unread(unread, doc_numbers)}
 </div>"""
     out_path.write_text(body, encoding="utf-8")
     return out_path

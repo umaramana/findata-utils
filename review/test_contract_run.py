@@ -25,6 +25,7 @@ scenarios('features/run/01_local_no_redaction.feature')
 scenarios('features/run/02_progress.feature')
 scenarios('features/run/03_several_w2_guard.feature')
 scenarios('features/run/04_split_by_ein.feature')
+scenarios('features/run/05_document_numbers.feature')
 
 _PROGRESS = re.compile(r"^doc \d+/\d+ done, ")
 _TIME = re.compile(r"(?<=done, )[^,]+(?=, )")
@@ -147,6 +148,11 @@ def extraction_returns(ctx, name, field, amount):
     ctx['fields'][name] = {field: amount}
 
 
+@given(parsers.parse('the extraction of "{name}" raises any other error'))
+def extraction_of_raises(ctx, name):
+    ctx['behaviour'][name] = "error"
+
+
 @given(parsers.parse('"{name}" is skipped by the eligibility gate'))
 def gate_skips(ctx, name):
     ctx['gate_skips'].add(name)
@@ -254,7 +260,7 @@ def _run(ctx, monkeypatch, capsys, mode, names_ssns=True):
         return [redact.RedactionResult(p.name, Path(out) / p.name, "OK") for p in sorted(Path(src).glob("*.pdf"))]
 
     def fake_local(pdf, *a, **k):
-        if ctx.get('split'):
+        if ctx.get('split') and Path(pdf).name not in ctx.get('names', []):
             return _split_answer(ctx, pdf)
         calls.append(("local", Path(pdf)))
         return _answer(ctx, Path(pdf).name, "local")
@@ -478,3 +484,16 @@ def every_row_is(ctx, text):
     five = ("wages", "federal_withholding_w2", "tax_exempt_interest", "taxable_interest", "ordinary_dividends")
     notes = {r.category: r.note for r in ctx['rows']}
     assert all(notes.get(c) == text for c in five), notes
+
+
+_SECTIONS = {"extraction trace": "Step 1 - Extraction trace", "unread table": "Unread documents",
+             "redaction table": "Step 0 - Redaction"}
+
+
+@then(parsers.parse('the {table} lists "{name}" as document {n:d}'))
+def table_lists_number(ctx, table, name, n):
+    html = (ctx['out'] / "review_report.html").read_text(encoding="utf-8")
+    start = html.index(_SECTIONS[table])
+    end = html.find("<h2", start + 1)
+    section = html[start:end if end != -1 else len(html)]
+    assert f"<td>{n}</td><td>{name}</td>" in section, section

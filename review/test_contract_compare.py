@@ -191,8 +191,8 @@ def _spy_drivers(ctx, monkeypatch):
 
     real_compare = compare.compare
 
-    def spy_compare(extractions, drake_path, skipped=None):
-        ctx['rows'] = real_compare(extractions, drake_path, skipped=skipped)
+    def spy_compare(extractions, drake_path, skipped=None, **kw):
+        ctx['rows'] = real_compare(extractions, drake_path, skipped=skipped, **kw)
         return ctx['rows']
 
     monkeypatch.setattr(eligibility, 'screen', screen)

@@ -124,13 +124,13 @@ def _lines_fed(skip: dict, feeds: dict) -> set:
     return set(feeds[key]) if key else set(_LINE_IDS.values())
 
 
-def _not_counted(extractions: list, first_number: int, feeds: dict) -> list:
+def _not_counted(extractions: list, first_number: int, feeds: dict, numbers: dict | None = None) -> list:
     """[(doc, reason, text, lines)] for each extraction that did not fully count (Contract compare/02):
     no page read -> its form type's lines; a rejected or not-returned summed box -> the line that box feeds.
     A box returned as null (blank on the form) counts as 0 and is not listed."""
     found, n = [], first_number
     for ex in extractions:
-        doc, issues = f"document {n}", []
+        doc, issues = f"document {(numbers or {}).get(ex.source_file, n)}", []
         if getattr(ex, "unread_pages", None) and "text" not in (getattr(ex, "page_routes", None) or []):
             issues.append(("UNREAD: no page read", f"{doc} UNREAD: no page read",
                            _lines_fed({"form": ex.form_type, "reason": ""}, feeds)))
@@ -147,16 +147,19 @@ def _not_counted(extractions: list, first_number: int, feeds: dict) -> list:
     return found
 
 
-def compare(extractions: list, drake_path: Path, skipped: list | None = None) -> list[ComparisonRow]:
-    """skipped = [{"source_file", "reason", optional "form", optional "status"}] - documents not extracted
+def compare(extractions: list, drake_path: Path, skipped: list | None = None,
+            numbers: dict | None = None) -> list[ComparisonRow]:
+    """numbers = {source_file: position in --docs}; when given, every reason uses it (run Contract 05).
+    skipped = [{"source_file", "reason", optional "form", optional "status"}] - documents not extracted
     (status "skipped" by default; "UNREAD" or "failed"), numbered first in the order given; then extractions
     that did not fully count. A line one of them can feed is INCOMPLETE with the reason, never MATCH or FLAG."""
     drake_lines = extract_drake_lines(drake_path)
     sums, contributions = sum_by_category(extractions)
     feeds = json.loads(Path(LINE_MAP_PATH).read_text(encoding="utf-8"))["feeds"]
     labelled = [(f"document {n}", s["reason"], f"document {n} {s.get('status', 'skipped')}: {s['reason']}",
-                 _lines_fed(s, feeds)) for n, s in enumerate(skipped or [], 1)]
-    labelled += _not_counted(extractions, len(labelled) + 1, feeds)
+                 _lines_fed(s, feeds)) for n, s in ((numbers.get(s["source_file"], i) if numbers else i, s)
+                                           for i, s in enumerate(skipped or [], 1))]
+    labelled += _not_counted(extractions, len(labelled) + 1, feeds, numbers)
     rows = []
     for category, label in CATEGORY_LABELS.items():
         total = round(sums.get(category, 0.0), 2)
