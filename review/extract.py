@@ -143,6 +143,35 @@ _REPEATABLE_FIELDS = {
     "1099-DIV": {"other_boxes"},
 }
 
+# Box 17 "state" is given as its 2-letter postal code on both routes (fix 6, 19 Dec 2026): checked
+# against the page as printed first, then "New York" / "NEW YORK" / "ny" -> "NY". Text that is no
+# state or territory here is kept as printed, never guessed.
+_STATE_CODES = {
+    "ALABAMA": "AL", "ALASKA": "AK", "ARIZONA": "AZ", "ARKANSAS": "AR", "CALIFORNIA": "CA",
+    "COLORADO": "CO", "CONNECTICUT": "CT", "DELAWARE": "DE", "FLORIDA": "FL", "GEORGIA": "GA",
+    "HAWAII": "HI", "IDAHO": "ID", "ILLINOIS": "IL", "INDIANA": "IN", "IOWA": "IA", "KANSAS": "KS",
+    "KENTUCKY": "KY", "LOUISIANA": "LA", "MAINE": "ME", "MARYLAND": "MD", "MASSACHUSETTS": "MA",
+    "MICHIGAN": "MI", "MINNESOTA": "MN", "MISSISSIPPI": "MS", "MISSOURI": "MO", "MONTANA": "MT",
+    "NEBRASKA": "NE", "NEVADA": "NV", "NEW HAMPSHIRE": "NH", "NEW JERSEY": "NJ", "NEW MEXICO": "NM",
+    "NEW YORK": "NY", "NORTH CAROLINA": "NC", "NORTH DAKOTA": "ND", "OHIO": "OH", "OKLAHOMA": "OK",
+    "OREGON": "OR", "PENNSYLVANIA": "PA", "RHODE ISLAND": "RI", "SOUTH CAROLINA": "SC",
+    "SOUTH DAKOTA": "SD", "TENNESSEE": "TN", "TEXAS": "TX", "UTAH": "UT", "VERMONT": "VT",
+    "VIRGINIA": "VA", "WASHINGTON": "WA", "WEST VIRGINIA": "WV", "WISCONSIN": "WI", "WYOMING": "WY",
+    "DISTRICT OF COLUMBIA": "DC", "PUERTO RICO": "PR", "GUAM": "GU", "U.S. VIRGIN ISLANDS": "VI",
+    "VIRGIN ISLANDS": "VI", "AMERICAN SAMOA": "AS", "NORTHERN MARIANA ISLANDS": "MP",
+}
+_STATE_CODE_SET = set(_STATE_CODES.values())
+
+
+def _state_code(value):
+    """'New York' / 'NEW YORK' / 'ny' -> 'NY'; anything else unchanged."""
+    if not isinstance(value, str):
+        return value
+    key = " ".join(value.split()).upper()
+    if key in _STATE_CODE_SET:
+        return key
+    return _STATE_CODES.get(key, value)
+
 # Fields whose absence makes a document "partially extracted" (§4.0 step 7).
 # NOT "every field minus repeatables" - real-world 1099s legitimately leave
 # most boxes blank (box 2/4/8 on a 1099-INT, 1b/4/12 on a 1099-DIV are often
@@ -385,6 +414,8 @@ def _verify_and_normalize(raw_value, page_numbers: set[float], text_blobs_norm: 
                 continue
             matched = all(_on_page(v, page_numbers, text_blobs_norm) for v in item.values())
             norm_item = {k: (_to_float(v) if _to_float(v) is not None else v) for k, v in item.items()}
+            if "state" in norm_item:
+                norm_item["state"] = _state_code(norm_item["state"])
             if matched or not text_blobs_norm:
                 out_items.append(norm_item)
                 any_reduced = any_reduced or not text_blobs_norm or not matched

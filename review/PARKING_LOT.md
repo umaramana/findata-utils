@@ -203,6 +203,11 @@ Validated on ONE real return (TY2025, 2 pages, 48/48 lines, 13/13 identities). U
   page's joined words with spaces removed ("HIO" passes on "OHIO", "OH12" passes across two words).
   No text value feeds a check 4 total today. Fix with word-boundary matching when a text field starts
   feeding a check. Parked 12 Nov 2026.
+- Box 17 state code: the state is checked against the page as the model gave it, then turned into
+  its 2-letter code. A model that answers "NY" for a page printing "New York" (or the reverse) is
+  rejected, because "NY" is not on the page. Fix by also checking the state's other form when one
+  is wrong on the page. Text that is no US state or territory (e.g. "Ontario") is kept as printed.
+  Parked 19 Dec 2026 (fix 6).
 - Path A (Claude API) is blocked: no API key, and no third-party names may go out while the redactor
   is regex-only.
 - 1099 `other_boxes`: the box number comes back as a number ("5" -> 5.0), because every

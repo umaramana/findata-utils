@@ -221,6 +221,24 @@ def extracted_with_model(ctx, monkeypatch, tmp_path, name, model):
     _run(ctx, monkeypatch, tmp_path, name, None if model == '(none)' else model)
 
 
+@when(parsers.parse('"{name}" is extracted through the API'))
+def extracted_api(ctx, monkeypatch, tmp_path, name):
+    """The real extract_api on a redaction marked OK; the API client is a fake that answers ctx['fields']."""
+    from types import SimpleNamespace
+    page_list = ctx['pages']
+    monkeypatch.setattr(extract, 'extract_page_tokens', lambda p: [list(t) for t in page_list])
+    monkeypatch.setattr(extract, '_pdf_to_page_pngs', lambda p: [b'' for _ in page_list])
+    form = ctx['form'] or extract.guess_form_type(name) or 'W-2'
+    reply = _json.dumps({'form_type': form, 'fields': dict(ctx['fields'])})
+    client = SimpleNamespace(messages=SimpleNamespace(
+        create=lambda **kw: SimpleNamespace(content=[SimpleNamespace(type='text', text=reply)])))
+    redaction = SimpleNamespace(status='OK', redacted_path=tmp_path / name, source_file=name)
+    try:
+        ctx['result'] = extract.extract_api(redaction, client, form_hint=extract.guess_form_type(name))
+    except Exception as e:  # noqa: BLE001 - the Then step checks the type
+        ctx['error'] = e
+
+
 @when(parsers.parse('the form type is guessed from "{filename}"'))
 def guess(ctx, filename):
     ctx['guess'] = extract.guess_form_type(filename)
