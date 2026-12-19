@@ -261,6 +261,13 @@ Validated on ONE real return (TY2025, 2 pages, 48/48 lines, 13/13 identities). U
 - An instruction page whose text has both "W-2" and "Employer identification number" counts as a W-2 page with no EIN, so the guard marks the whole file "not handled" before any split.
 - The split runs in local mode only. In API mode a file with two EINs stays "multiple documents in one file - not handled" (INCOMPLETE).
 
+## Combined-file guard limits (fix 4, 19 Dec 2026, review/form_titles.py)
+
+- A form is seen only by its title: the form number with its printed IRS name close by (at most 60 characters and one line break apart, name in Title Case or CAPITALS). A substitute statement that prints a different name, or a title split over more than two lines, is not seen; a combined file made of such pages is extracted as before.
+- The names are the printed IRS ones (e.g. "Interest Income", "Wage and Tax Statement"), taken from the forms' standard wording, not from real samples. Check on real brokerage and payroll PDFs.
+- 1099-OID is not in the list yet (fix 5). An instructions page that cites "Pub. 1212, Guide to Original Issue Discount" next to "Form 1099-OID" could read as a title once it is added - check before fix 5 lands.
+- A scanned page with no text layer has no title, so a scanned combined file is not caught.
+
 ## Docs
 
 - `ARCHITECTURE.md` §2/§7 still lists checks 2a/3, dropped as out of scope (user's file, not edited).

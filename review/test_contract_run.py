@@ -27,6 +27,7 @@ scenarios('features/run/03_several_w2_guard.feature')
 scenarios('features/run/04_split_by_ein.feature')
 scenarios('features/run/05_document_numbers.feature')
 scenarios('features/run/06_redaction_categories.feature')
+scenarios('features/run/07_combined_file_guard.feature')
 
 _PROGRESS = re.compile(r"^doc \d+/\d+ done, ")
 _TIME = re.compile(r"(?<=done, )[^,]+(?=, )")
@@ -468,7 +469,8 @@ def nothing_summed(ctx, name):
 
 @given(parsers.parse('"{name}" also has a Form 1099-INT page'))
 def add_other_page(ctx, name):
-    ctx['split_spec'].append(["Form 1099-INT Interest Income", "Payer's name KLMN Synthetic Bank"])
+    # names the form without its title, so the combined-file guard (Contract 07) leaves the file to the split
+    ctx['split_spec'].append(["Copy of Form 1099-INT for your records", "Payer's name KLMN Synthetic Bank"])
     _pages_pdf(ctx['docs'] / name, ctx['split_spec'])
 
 
@@ -484,6 +486,21 @@ def add_instructions_page(ctx, name):
 def report_lists(ctx, name, reason):
     html = (ctx['out'] / "review_report.html").read_text(encoding="utf-8")
     assert f"<td>{name}</td><td>local</td><td>page read</td><td>{reason}</td>" in html
+
+
+@then(parsers.parse('no extraction is called for "{name}"'))
+def no_extraction(ctx, name):
+    assert _local_calls(ctx, name) == []
+    assert not [c for c in ctx['calls'] if c[0] == "api" and c[1].source_file == name]
+
+
+@then(parsers.parse('the unread table lists "{name}" as "{reason}"'))
+def unread_lists(ctx, name, reason):
+    html = (ctx['out'] / "review_report.html").read_text(encoding="utf-8")
+    start = html.index(_SECTIONS["unread table"])
+    end = html.find("<h2", start + 1)
+    section = html[start:end if end != -1 else len(html)]
+    assert f"<td>{name}</td>" in section and f"<td>{reason}</td>" in section, section
 
 
 @then(parsers.parse('every line row is "{text}"'))

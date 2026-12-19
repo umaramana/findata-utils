@@ -75,7 +75,7 @@ def _not_extracted(unread: list, mode: str) -> list:
     import extract
     out, seen = [], set()
     for u in unread:
-        if u["mode"] != mode or u["step"] in ("eligibility gate", "W-2 guard", "W-2 split", "page read") \
+        if u["mode"] != mode or u["step"] in ("eligibility gate", "combined-file guard", "W-2 guard", "W-2 split", "page read") \
                 or u["source_file"] in seen:
             continue
         seen.add(u["source_file"])
@@ -164,6 +164,7 @@ def main():
     import compare
     import report
     import eligibility
+    import form_titles
     import w2_guard
 
     args = _parse_args()
@@ -189,6 +190,11 @@ def main():
     eligible_pdfs = [p for p, r in screen_results if not r]
     if skipped:
         print(f"Eligibility: {len(skipped)} of {len(source_pdfs)} document(s) skipped (not extracted)")
+    # Combined-file guard (fix 4, run Contract 07): a file whose pages carry more than one form title
+    # (W-2 + 1099-INT, ...) is not extracted, in every mode; no form is known, so all five lines are INCOMPLETE.
+    combined = [p for p in eligible_pdfs if form_titles.combined(p)]
+    skipped += [{"source_file": p.name, "reason": form_titles.COMBINED, "step": "combined-file guard"} for p in combined]
+    eligible_pdfs = [p for p in eligible_pdfs if p not in combined]
     # W-2 guard (item 2a): reads the ORIGINAL file here, in every mode, before copy-page dedup.
     # A file whose W-2 pages are not all copies of one W-2 is not extracted; it feeds the W-2 lines.
     # Item 2b: a file whose W-2 pages show different EINs (each EIN's pages all copies of one W-2)
@@ -229,8 +235,8 @@ def main():
         for s in skipped:
             if mode == "local" and s["source_file"] in splits:
                 continue
-            if s.get("step") == "W-2 guard":
-                unread.append({"source_file": s["source_file"], "mode": mode, "step": "W-2 guard",
+            if s.get("step") in ("W-2 guard", "combined-file guard"):
+                unread.append({"source_file": s["source_file"], "mode": mode, "step": s["step"],
                                "reason": s["reason"]})
             else:
                 unread.append({"source_file": s["source_file"], "mode": mode, "step": "eligibility gate",
