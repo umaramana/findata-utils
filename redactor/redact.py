@@ -517,6 +517,22 @@ def build_patterns(names, ssns=()):
     return patterns
 
 
+
+_FIXED_LABELS = {label for label, _ in ALWAYS_PATTERNS}
+_NUMBERED_LABEL = re.compile(r"(SSN|DOB|PHONE|NUM)#\d+")
+
+
+def label_category(label):
+    """The category of a build_patterns label, safe to show anywhere: a fixed label (SSN, EIN, ADDRESS, ...)
+    as it is; a numbered one by its kind ("SSN#1 last-4" -> SSN, NUM#n, an entered account number -> ACCT);
+    an entered name or address, whose label is the entered text itself, -> ADDRESS if it has a digit,
+    else NAME. Never returns the entered text."""
+    if label in _FIXED_LABELS:
+        return label
+    if m := _NUMBERED_LABEL.match(label):
+        return "ACCT" if m[1] == "NUM" else m[1]
+    return "ADDRESS" if re.search(r"\d", label) else "NAME"
+
 # Output filenames are scrubbed with looser matching than page text: in a filename
 # a name is usually joined by _ - . + or nothing ("W2_John_Smith", "JohnSmith"), and
 # \b does not fire next to "_".

@@ -26,6 +26,7 @@ scenarios('features/run/02_progress.feature')
 scenarios('features/run/03_several_w2_guard.feature')
 scenarios('features/run/04_split_by_ein.feature')
 scenarios('features/run/05_document_numbers.feature')
+scenarios('features/run/06_redaction_categories.feature')
 
 _PROGRESS = re.compile(r"^doc \d+/\d+ done, ")
 _TIME = re.compile(r"(?<=done, )[^,]+(?=, )")
@@ -257,7 +258,13 @@ def _run(ctx, monkeypatch, capsys, mode, names_ssns=True):
     def fake_redact(src, out, names, ssns):
         calls.append(("redact",))
         Path(out).mkdir(parents=True, exist_ok=True)
-        return [redact.RedactionResult(p.name, Path(out) / p.name, "OK") for p in sorted(Path(src).glob("*.pdf"))]
+        found = ctx.get('redaction', {})
+        results = []
+        for p in sorted(Path(src).glob("*.pdf")):
+            counts, leftovers = found.get(p.name, ({}, []))
+            results.append(redact.RedactionResult(p.name, Path(out) / p.name, "FAIL" if leftovers else "OK",
+                                                  dict(counts), [], [], list(leftovers)))
+        return results
 
     def fake_local(pdf, *a, **k):
         if ctx.get('split') and Path(pdf).name not in ctx.get('names', []):
@@ -497,3 +504,27 @@ def table_lists_number(ctx, table, name, n):
     end = html.find("<h2", start + 1)
     section = html[start:end if end != -1 else len(html)]
     assert f"<td>{n}</td><td>{name}</td>" in section, section
+
+
+@given(parsers.parse('the redaction of "{name}" counts "{label}" {n:d} times'))
+def redaction_counts(ctx, name, label, n):
+    ctx.setdefault('redaction', {}).setdefault(name, ({}, []))[0][label] = n
+
+
+@given(parsers.parse('the redaction of "{name}" still finds "{entries}"'))
+def redaction_leftovers(ctx, name, entries):
+    ctx.setdefault('redaction', {}).setdefault(name, ({}, []))[1].extend(e.strip() for e in entries.split(","))
+
+
+@then(parsers.parse('the redaction table shows "{detail}" for "{name}"'))
+def redaction_detail(ctx, detail, name):
+    html = (ctx['out'] / "review_report.html").read_text(encoding="utf-8")
+    start = html.index(_SECTIONS["redaction table"])
+    section = html[start:html.find("<h2", start + 1)]
+    row = next(r for r in section.split("<tr>") if f"<td>{name}</td>" in r)
+    assert f"<td>{detail}</td>" in row, row
+
+
+@then(parsers.parse('the report does not contain "{text}"'))
+def report_lacks(ctx, text):
+    assert text not in (ctx['out'] / "review_report.html").read_text(encoding="utf-8")

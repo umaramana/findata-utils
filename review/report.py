@@ -8,6 +8,8 @@ import html
 import json
 from pathlib import Path
 
+from redactor.redact import label_category
+
 
 def _field_diffs(a_fields: dict, l_fields: dict) -> list:
     diffs = []
@@ -76,11 +78,15 @@ def _num(name: str, numbers: dict | None) -> str:
 def _render_redaction(redaction_results: list, numbers: dict | None = None) -> str:
     rows = []
     for r in redaction_results:
-        detail = r.error or (", ".join(f"{k}={v}" for k, v in r.counts.items()) or "no matches")
+        by_category = {}  # categories only: a name/address label is the entered text itself
+        for label, n in r.counts.items():
+            by_category[label_category(label)] = by_category.get(label_category(label), 0) + n
+        detail = r.error or (", ".join(f"{k}={v}" for k, v in by_category.items()) or "no matches")
         if r.no_text_pages:
             detail += f" | no text layer p{r.no_text_pages}"
         if r.leftovers:
-            detail += f" | STILL PRESENT: {', '.join(r.leftovers)}"
+            places = [f"{place}:{label_category(label)}" for place, _, label in (e.partition(":") for e in r.leftovers)]
+            detail += f" | STILL PRESENT: {', '.join(places)}"
         rows.append(
             f"<tr>{_num(r.source_file, numbers)}<td>{_esc(r.source_file)}</td><td>{_status_badge(r.status)}</td>"
             f"<td>{_esc(detail)}</td></tr>"
