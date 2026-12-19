@@ -228,3 +228,7 @@ When summarising project status for the user after a gap, define every item in o
 ## Check the Process List Before Diagnosing an "Exit" (2026-12-01)
 **Context**: The user started the harness in the background and saw `[2] 2717` then `[1] Exit 2`. I spent about two hours on theories and side-runs; the `[1]` line was bash reporting an earlier failed job, and job `[2]` had been running the whole time. One `ps` showed it. Meanwhile the user started a second copy.
 **Rule**: When the user reports a run "exited" or "isn't running", first run `ps -eo pid,etime,args | grep <script>` and say what it shows. With every long-running command, also give the check command ("STILL RUNNING / DONE") and where the output file will land.
+
+## Save the Whole Item List, Not Just the Current Item (2026-12-19)
+**Context**: The user worked through a numbered check-4 list ("item 2a", "item 2b") across sessions. Only the current item ever reached memory, so after a break nobody could say what came next.
+**Rule**: When the user gives a numbered list of work items in chat, write the full list to auto-memory (and docs/MEMORY.md) in the same turn, and tick items off at each commit.

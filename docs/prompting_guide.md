@@ -788,6 +788,28 @@ Red flag: "I built X, here's the output" without prior alignment = low collabora
 **Fixes for next session:**
 - `/clear`; check `ps -p 2717` (and that 2933 was killed); when DONE the user pastes the masked harness report and we triage by scenario; then draft the two step-7 Contracts (INCOMPLETE status, masked run.py summary)
 
+### Review: W-2 Split Instruction Pages (2026-12-18/19)
+**Cost: $1.59** (user-supplied from `/cost`: API 3m 17s, wall 5h 35m; claude-opus-5-5 1.3m cache read, 115.1k cache write)
+
+**Duration: 5h 35m wall (08:03 EST 18 Dec -> 04:04 EST 19 Dec)**: Claude ~3m; the rest was the user away between turns ($0)
+
+**Score: ~81%** (waste ~$0.30 of $1.59, estimated; below the 90% target)
+
+**Wasted:**
+- After the user came back, several turns searching docs and the transcript for the next item ("check 4 v0.1 item 2b") that is written nowhere; memory stopped at 1 Dec, so the run.py series (9398b2f..255837f) and the item list were not recorded (~15%)
+- One cache re-write after a long idle (~4%)
+
+**Biggest time sink:** user idle time, not Claude work. Claude-side, re-orienting from stale memory.
+
+**What worked well:**
+- Contract-first: scenario written red (1 failed, 33 passed), code green (suite 261) in one pass; committed 255837f
+
+**Speed tips (learning):**
+- When the user hands over a numbered item list in chat, save the list (not just the current item) to memory at once, so "what's next" is answerable after a break
+
+**Fixes for next session:**
+- `/clear`; user pushes; user names the item after the W-2 split (the list is not in the repo)
+
 ---
 
 ## Session Startup Checklist
