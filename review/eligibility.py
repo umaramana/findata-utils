@@ -8,7 +8,8 @@ so the right move is to skip and say why, never to flag. Running Path A on an
 excluded document also wastes real time/cost on it for nothing - consolidated
 statements sampled 21 Sep run 6-21 pages vs 1-2 for standalone forms.
 
-Detection is by document content (pdfplumber text layer), not filename -
+Detection is by the form titles printed on the pages (form_titles.py, pdfplumber text layer), not
+by filename and not by any mention of a form in a sentence -
 these documents are not reliably named in practice (see the Morgan Stanley
 "MS_2025_1099-CONS_..." examples, which do name themselves, but nothing
 guarantees that in general).
@@ -21,20 +22,19 @@ Drake-return parsing than drake.py currently does. See PARKING_LOT.md.
 import re
 from pathlib import Path
 
-import pdfplumber
+import form_titles
 
-# Checked in order against the whole document's extracted text (lowercased).
-# First match wins - order only affects which reason string is reported when
-# a document (as consolidated statements typically do) matches more than one.
-_INELIGIBLE_PATTERNS = [
+# (reason, test on the form titles found and the page texts) - first match wins; the order only picks
+# which reason is reported when a document (as consolidated statements do) matches more than one.
+# Fix 5 (19 Dec 2026): decided from the form titles printed on the pages (form_titles.py), never from a
+# mention - a 1099-INT whose instructions say "original issue discount ... Form 1099-OID" is eligible.
+_INELIGIBLE = [
     ("consolidated 1099 (1099-B / broker proceeds present)",
-     re.compile(r"1099-?b\b|proceeds from broker|barter exchange")),
+     lambda forms, texts: "1099-B" in forms),
     ("consolidated statement (multiple 1099 sections in one document)",
-     re.compile(r"consolidated\s+(form\s+)?1099|consolidated\s+tax\s+statement")),
-    ("Schedule K-1",
-     re.compile(r"schedule\s*k-?1\b|partner'?s?\s+share\s+of\s+(income|profit)")),
-    ("1099-OID (original issue discount)",
-     re.compile(r"1099-?oid\b|original issue discount")),
+     lambda forms, texts: any(form_titles.CONSOLIDATED_TITLE.search(t) for t in texts)),
+    ("Schedule K-1", lambda forms, texts: "K-1" in forms),
+    ("1099-OID (original issue discount)", lambda forms, texts: "1099-OID" in forms),
 ]
 
 
@@ -47,15 +47,14 @@ def classify(path: Path) -> str | None:
     redaction gate; this function only acts on documents it can actually
     read, same principle as drake.py's blank-vs-not-found distinction: a
     miss is never treated as a positive result."""
-    try:
-        with pdfplumber.open(path) as pdf:
-            text = " ".join(page.extract_text() or "" for page in pdf.pages).lower()
-    except Exception:
+    texts = form_titles.page_texts(path)
+    if texts is None:
         return None  # let the existing unreadable-file handling deal with it
-    if not text.strip():
+    if not "".join(texts).strip():
         return None
-    for reason, pattern in _INELIGIBLE_PATTERNS:
-        if pattern.search(text):
+    forms = form_titles.forms_in_texts(texts)
+    for reason, test in _INELIGIBLE:
+        if test(forms, texts):
             return reason
     return None
 

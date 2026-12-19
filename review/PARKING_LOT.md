@@ -265,8 +265,15 @@ Validated on ONE real return (TY2025, 2 pages, 48/48 lines, 13/13 identities). U
 
 - A form is seen only by its title: the form number with its printed IRS name close by (at most 60 characters and one line break apart, name in Title Case or CAPITALS). A substitute statement that prints a different name, or a title split over more than two lines, is not seen; a combined file made of such pages is extracted as before.
 - The names are the printed IRS ones (e.g. "Interest Income", "Wage and Tax Statement"), taken from the forms' standard wording, not from real samples. Check on real brokerage and payroll PDFs.
-- 1099-OID is not in the list yet (fix 5). An instructions page that cites "Pub. 1212, Guide to Original Issue Discount" next to "Form 1099-OID" could read as a title once it is added - check before fix 5 lands.
+- 1099-OID was added in fix 5. A name right after "Guide to" or "Pub. N," is a cited publication, not a title ("Pub. 1212, Guide to Original Issue Discount"); other citation wording is not recognised and could read as a title.
 - A scanned page with no text layer has no title, so a scanned combined file is not caught.
+
+## Eligibility gate limits (fix 5, 19 Dec 2026, review/eligibility.py)
+
+- The gate now decides from form titles (form_titles.py), not from mentions. Skipped: a 1099-B title, a consolidated heading ("Consolidated Form 1099", "Consolidated 1099", "Consolidated Tax Statement", Title Case or CAPITALS), a Schedule K-1 title, a 1099-OID title. A sentence that mentions these forms, or a lower-case label, no longer skips a file.
+- Schedule K-1 now needs "Schedule K-1" close to "Partner's / Shareholder's / Beneficiary's Share of Income"; "partner's share of income" on its own no longer counts.
+- The consolidated headings and the 1099-B title ("Proceeds From Broker and Barter Exchange Transactions") are the standard IRS wording, not taken from samples. Real brokerage statements may print other headings - a consolidated statement that is missed here is still caught by the combined-file guard if it carries two titled forms.
+- Image-only files are still not screened (no text layer); they go on to the redaction gate as before.
 
 ## Docs
 

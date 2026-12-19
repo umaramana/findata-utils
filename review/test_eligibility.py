@@ -60,7 +60,7 @@ class ClassifyTests(unittest.TestCase):
         self.assertIn("K-1", reason)
 
     def test_1099_oid_excluded(self):
-        path = self._make("oid.pdf", ["Form 1099-OID", "Original issue discount:  500.00"])
+        path = self._make("oid.pdf", ["Form 1099-OID Original Issue Discount", "1 Original issue discount:  500.00"])
         reason = eligibility.classify(path)
         self.assertIsNotNone(reason)
         self.assertIn("OID", reason)

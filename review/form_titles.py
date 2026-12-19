@@ -10,6 +10,8 @@ CAPITALS, so a lower-case box label ("1 Interest income") or a sentence in the i
 W-2 instruction pages ("Notice to Employee" / "Instructions for Employee" with no EIN and no amount
 with cents) are not read. Copy pages of one form show the same title, so they count once.
 A file with more than one form type is a combined file: run.py does not extract it.
+A name inside a cited publication ("Pub. 1212, Guide to Original Issue Discount") is not a title.
+The eligibility gate (fix 5) reads the same titles, plus a "Consolidated Form 1099" heading.
 Titles are matched to the printed IRS names; a substitute statement that prints a different
 name is not recognised (PARKING_LOT.md).
 """
@@ -29,6 +31,7 @@ _FORMS = {
     "W-2": (r"\bW-2(?![\dG])", ["Wage and Tax Statement"]),
     "1099-INT": (r"\b1099-INT\b", ["Interest Income"]),
     "1099-DIV": (r"\b1099-DIV\b", ["Dividends and Distributions"]),
+    "1099-OID": (r"\b1099-OID\b", ["Original Issue Discount"]),
     "1099-B": (r"\b1099-B\b", ["Proceeds From Broker", "Proceeds from Broker"]),
     "1099-R": (r"\b1099-R\b", ["Distributions From Pensions", "Distributions from Pensions"]),
     "1099-NEC": (r"\b1099-NEC\b", ["Nonemployee Compensation"]),
@@ -49,6 +52,13 @@ def _name_pattern(names: list[str]) -> re.Pattern:
     return re.compile("|".join(variants))
 
 
+# a printed name right after these words is a publication's title, not the form's ("Guide to Original Issue Discount")
+_CITED = re.compile(r"(?:Guide\s+to|Pub\.?\s*\d+,?)\s*$", re.I)
+
+# a consolidated statement's own heading, Title Case or CAPITALS
+CONSOLIDATED_TITLE = re.compile(r"Consolidated\s+(?:Form\s+)?1099|CONSOLIDATED\s+(?:FORM\s+)?1099"
+                                r"|Consolidated\s+Tax\s+Statement|CONSOLIDATED\s+TAX\s+STATEMENT")
+
 _COMPILED = {f: (re.compile(num, re.I), _name_pattern(names)) for f, (num, names) in _FORMS.items()}
 
 
@@ -62,7 +72,7 @@ def forms_on_page(text: str) -> set[str]:
     """Form ids whose title is printed on this page's text."""
     found = set()
     for form, (number, name) in _COMPILED.items():
-        names = list(name.finditer(text))
+        names = [n for n in name.finditer(text) if not _CITED.search(text[max(0, n.start() - 40):n.start()])]
         for m in number.finditer(text):
             if any(_near(text, m.end(), n.start()) if n.start() >= m.end() else _near(text, n.end(), m.start())
                    for n in names):
@@ -76,18 +86,28 @@ def _is_w2_instructions(text: str) -> bool:
         and not w2_guard._ANY_AMOUNT.search(text) and not w2_guard._OTHER_FORM.search(text)
 
 
-def forms_in_file(pdf_path: Path) -> set[str] | None:
-    """Form ids titled anywhere in the file, W-2 instruction pages left out; None if it cannot be opened."""
+def page_texts(pdf_path: Path) -> list[str] | None:
+    """Each page's text layer; None if the file cannot be opened."""
     try:
         with pdfplumber.open(pdf_path) as pdf:
-            texts = [page.extract_text() or "" for page in pdf.pages]
+            return [page.extract_text() or "" for page in pdf.pages]
     except Exception:
         return None
+
+
+def forms_in_texts(texts: list[str]) -> set[str]:
+    """Form ids titled on any of these pages, W-2 instruction pages left out."""
     found = set()
     for text in texts:
         if not _is_w2_instructions(text):
             found |= forms_on_page(text)
     return found
+
+
+def forms_in_file(pdf_path: Path) -> set[str] | None:
+    """Form ids titled anywhere in the file; None if it cannot be opened."""
+    texts = page_texts(pdf_path)
+    return None if texts is None else forms_in_texts(texts)
 
 
 def combined(pdf_path: Path) -> list[str] | None:

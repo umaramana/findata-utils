@@ -28,6 +28,7 @@ scenarios('features/run/04_split_by_ein.feature')
 scenarios('features/run/05_document_numbers.feature')
 scenarios('features/run/06_redaction_categories.feature')
 scenarios('features/run/07_combined_file_guard.feature')
+scenarios('features/run/08_eligibility_titles.feature')
 
 _PROGRESS = re.compile(r"^doc \d+/\d+ done, ")
 _TIME = re.compile(r"(?<=done, )[^,]+(?=, )")
@@ -194,6 +195,14 @@ def document_pages(ctx, name, pages):
     _pages_pdf(ctx['docs'] / name, spec)
 
 
+@given(parsers.parse('the document "{name}" with pages:'))
+def document_pages_table(ctx, name, datatable):
+    pages = {}
+    for page, line in datatable[1:]:
+        pages.setdefault(page, []).append(line)
+    _pages_pdf(ctx['docs'] / name, list(pages.values()))
+
+
 @given(parsers.parse('the document "{name}" whose extraction gives taxable interest {amount:d}'))
 def document_interest(ctx, name, amount):
     _pages_pdf(ctx['docs'] / name, [["Form 1099-INT Interest Income", "Copy B"]])
@@ -277,8 +286,10 @@ def _run(ctx, monkeypatch, capsys, mode, names_ssns=True):
         calls.append(("api", redaction))
         return _answer(ctx, redaction.source_file, "api")
 
+    real_classify = eligibility.classify
     monkeypatch.setattr(eligibility, 'screen', lambda paths: [
-        (Path(p), "synthetic: not eligible" if Path(p).name in ctx['gate_skips'] else None) for p in paths])
+        (Path(p), "synthetic: not eligible" if Path(p).name in ctx['gate_skips'] else real_classify(Path(p)))
+        for p in paths])
     monkeypatch.setattr(redact, 'redact_folder', fake_redact)
     monkeypatch.setattr(extract, 'extract_local', fake_local)
     monkeypatch.setattr(extract, 'extract_api', fake_api)
@@ -492,6 +503,11 @@ def report_lists(ctx, name, reason):
 def no_extraction(ctx, name):
     assert _local_calls(ctx, name) == []
     assert not [c for c in ctx['calls'] if c[0] == "api" and c[1].source_file == name]
+
+
+@then(parsers.parse('"{name}" is extracted'))
+def is_extracted(ctx, name):
+    assert _local_calls(ctx, name) or [c for c in ctx['calls'] if c[0] == "api" and c[1].source_file == name]
 
 
 @then(parsers.parse('the unread table lists "{name}" as "{reason}"'))
