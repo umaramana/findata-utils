@@ -70,7 +70,8 @@ def _parse_args():
 
 def _not_extracted(unread: list, mode: str) -> list:
     """Documents this mode could not extract at all, as compare's skipped entries (Contract compare/02):
-    a file that cannot be opened is UNREAD, any other whole-document error is failed. The reason is fixed
+    a file that cannot be opened is UNREAD, one the redaction gate kept from the API is blocked, any other
+    whole-document error is failed. The reason is fixed
     text, never the exception (it may name the file or a value). Gate and W-2 guard skips and single unread pages are not here."""
     import extract
     out, seen = [], set()
@@ -79,7 +80,12 @@ def _not_extracted(unread: list, mode: str) -> list:
                 or u["source_file"] in seen:
             continue
         seen.add(u["source_file"])
-        status, reason = ("UNREAD", "file cannot be opened") if u["step"] == "file open" else ("failed", "extraction error")
+        if u["step"] == "file open":
+            status, reason = "UNREAD", "file cannot be opened"
+        elif u["step"] == "redaction gate":  # fixed text "blocked: redaction <status> (not sent to API)", run Contract 09
+            status, reason = u["reason"].split(": ", 1)
+        else:
+            status, reason = "failed", "extraction error"
         out.append({"source_file": u["source_file"], "status": status, "reason": reason,
                     "form": extract.guess_form_type(u["source_file"])})
     return out
@@ -268,9 +274,11 @@ def main():
                     _write_extraction_json(extractions_dir / "api", result)
                     state = _progress_state(result)
                     print(f"  {result.status.upper():<9} {pdf.name} ({result.extraction_time_ms} ms)")
-                except extract.RedactionGateError as e:
-                    unread.append({"source_file": pdf.name, "mode": "api", "step": "redaction gate", "reason": str(e)})
-                    print(f"  BLOCKED {pdf.name}: {e}")
+                except extract.RedactionGateError:
+                    # fixed text, never the exception (it names the file)
+                    reason = f"blocked: redaction {redaction.status} (not sent to API)"
+                    unread.append({"source_file": pdf.name, "mode": "api", "step": "redaction gate", "reason": reason})
+                    print(f"  BLOCKED {pdf.name}: {reason}")
                 except extract.UnreadableDocument as e:
                     # §3.1 - a first-class output category, not lumped in with a
                     # model/network extraction failure.

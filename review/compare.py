@@ -151,7 +151,7 @@ def compare(extractions: list, drake_path: Path, skipped: list | None = None,
             numbers: dict | None = None) -> list[ComparisonRow]:
     """numbers = {source_file: position in --docs}; when given, every reason uses it (run Contract 05).
     skipped = [{"source_file", "reason", optional "form", optional "status"}] - documents not extracted
-    (status "skipped" by default; "UNREAD" or "failed"), numbered first in the order given; then extractions
+    (status "skipped" by default; "UNREAD", "failed" or "blocked"), numbered first in the order given; then extractions
     that did not fully count. A line one of them can feed is INCOMPLETE with the reason, never MATCH or FLAG."""
     drake_lines = extract_drake_lines(drake_path)
     sums, contributions = sum_by_category(extractions)

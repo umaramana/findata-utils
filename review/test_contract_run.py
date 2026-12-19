@@ -29,6 +29,7 @@ scenarios('features/run/05_document_numbers.feature')
 scenarios('features/run/06_redaction_categories.feature')
 scenarios('features/run/07_combined_file_guard.feature')
 scenarios('features/run/08_eligibility_titles.feature')
+scenarios('features/run/09_redaction_blocked.feature')
 
 _PROGRESS = re.compile(r"^doc \d+/\d+ done, ")
 _TIME = re.compile(r"(?<=done, )[^,]+(?=, )")
@@ -272,7 +273,8 @@ def _run(ctx, monkeypatch, capsys, mode, names_ssns=True):
         results = []
         for p in sorted(Path(src).glob("*.pdf")):
             counts, leftovers = found.get(p.name, ({}, []))
-            results.append(redact.RedactionResult(p.name, Path(out) / p.name, "FAIL" if leftovers else "OK",
+            status = ctx.get('redaction_status', {}).get(p.name, "FAIL" if leftovers else "OK")
+            results.append(redact.RedactionResult(p.name, Path(out) / p.name, status,
                                                   dict(counts), [], [], list(leftovers)))
         return results
 
@@ -282,7 +284,11 @@ def _run(ctx, monkeypatch, capsys, mode, names_ssns=True):
         calls.append(("local", Path(pdf)))
         return _answer(ctx, Path(pdf).name, "local")
 
+    real_api = extract.extract_api
+
     def fake_api(redaction, client, *a, **k):
+        if redaction.status != "OK":
+            return real_api(redaction, client)  # the real gate refuses before any call
         calls.append(("api", redaction))
         return _answer(ctx, redaction.source_file, "api")
 
@@ -547,6 +553,11 @@ def redaction_counts(ctx, name, label, n):
 @given(parsers.parse('the redaction of "{name}" still finds "{entries}"'))
 def redaction_leftovers(ctx, name, entries):
     ctx.setdefault('redaction', {}).setdefault(name, ({}, []))[1].extend(e.strip() for e in entries.split(","))
+
+
+@given(parsers.parse('the redaction of "{name}" is {status}'))
+def redaction_status(ctx, name, status):
+    ctx.setdefault('redaction_status', {})[name] = status
 
 
 @then(parsers.parse('the redaction table shows "{detail}" for "{name}"'))
