@@ -812,6 +812,32 @@ Red flag: "I built X, here's the output" without prior alignment = low collabora
 
 ---
 
+### Review: Six Fixes from Real Runs (2026-12-19)
+**Cost: not supplied** (the user closed without `/cost`; back-filled after a `/clear` from git log and the session transcript, so no score)
+
+**Duration: 1h 37m wall (08:35 -> 10:12 EST 19 Dec)**: six `fix:` commits, 854a221 (08:47) -> f878680 (10:09); the user only typed "fix N" between them
+
+**Score: not computed** (no cost figure; never estimated)
+
+**Wasted:**
+- About 16 context compactions in 97 minutes (one every ~6 min): the session started from a long resume summary and every fix re-filled the context, so each step paid a summary + cache re-write
+- The close was skipped: the log and docs/MEMORY.md were back-filled after a `/clear`, without `/cost`
+
+**Biggest time sink:** the repeated compactions, not the fixes themselves (each fix took 5-25 min).
+
+**What worked well:**
+- Contract-first for all six: scenarios red, then green, one `fix:` commit each; suite 261 -> 299
+- User re-ordered mid-way (3 -> 4 -> 5 -> 2 -> 6) to do the data-leak fix first; picked up with no rework
+
+**Speed tips (learning):**
+- When auto-compaction starts firing every few minutes, say "/clear" at the next commit and resume from memory + git log, instead of riding the compactions
+- Run the close (ask for `/cost`) before the `/clear`, so the cost is not lost
+
+**Fixes for next session:**
+- `/clear`; user names the next item (not recorded after the six fixes)
+
+---
+
 ## Session Startup Checklist
 For debugging sessions, lead with:
 1. Which file/page has the issue
